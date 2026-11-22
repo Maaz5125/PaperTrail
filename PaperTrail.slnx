@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="PaperTrail.vcxproj" Id="005fe2ef-332e-4137-a500-301241b47a29" />
+</Solution>
