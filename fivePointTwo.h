@@ -1,0 +1,465 @@
+// file explorer type shi
+#pragma once
+#include <iostream>
+#include "DataStructures.h"
+using namespace std;
+struct Node
+{
+	string name;
+	//Node* left;
+	//Node* right;
+	DynamicArray<Node*> children; //cuz N-ary tree rather than bi 
+	Node* parent;
+	string properties;
+	string folderPath;
+	bool isFolder;
+	//file shi
+	int lastModified =0;
+//	int createdTick;
+	int fileId =0;
+	bool star =false;
+	//recycling shi under here
+	int binNumber = 0;
+	Node(string n, bool fol)
+	{
+		this->name = n;
+		this->isFolder = fol;
+	}
+	~Node()
+	{
+		for (int i = 0;i < children.getCount();++i)
+		{
+			delete children[i];
+		}
+	}
+};
+class explorer
+{
+	Node* root;
+	Node* recycleBin;
+	HashMap<string, Node*> pathTable;
+	Node* currFolder;
+	Node* openedDoc;
+	int nextFileId =0;
+	int nextBinNo = 0;
+	int docCount = 0;
+public:
+	explorer()
+	{
+		root = new Node("", true);
+		recycleBin = new Node("", true);
+		currFolder = root;
+		openedDoc = NULL;
+		pathTable.insert("/", root);
+	}
+	explorer(const explorer& temp) = delete;
+	explorer& operator=(const explorer& temp) = delete; //both dnt allow copying of object of explorer 
+	~explorer()
+	{
+		delete root;
+		delete recycleBin;
+	}
+	bool isValidName(const string& name)
+	{
+		if (name.size() < 1 || name.size() > 32)
+		{
+			return false;
+		}
+			int verifier = 0;
+			for (int i = 0;i < name.size();++i)
+			{
+				if ((name[i] >= 65 && name[i] <= 90) || (name[i] >= 97 && name[i] <= 122 || (name[i] >= 48 && name[i] <= 57) || name[i] == '.' || name[i] == '-' || name[i] == '_'))
+				{
+					++verifier;
+				}
+			}
+			if (verifier == name.size())
+			{
+				return true;
+			}
+			else return false;
+	}
+
+	/*string getPath()
+	{
+		Node* temp = root;
+		string printable = root->folderPath;
+		while (temp != NULL)
+		{
+			temp = temp->parent;
+			printable[printable.size() + 1] = '/';
+			int s, i = printable.size();
+			s += root->folderPath.size();
+			for (i;i < s;++i)
+			{
+				int count = 0;
+				printable[i] = root->folderPath[count];
+				++count;
+			}
+		}
+		return printable;
+	}*/
+
+
+	string getPath(Node* node)
+	{
+		if (node == root)
+		{
+			return "/";
+		}
+
+		Node* temp = node;
+		string printable = "";
+		while (temp != root)
+		{
+			printable = "/" + temp->name + printable;
+			temp = temp->parent;
+		}
+		return printable;
+	}
+	Node* resolvePath(const string& path)
+	{
+		string full;
+		if (path.size() > 0 && path[0] == '/')
+		{
+			full = "/";
+		}
+		else
+		{
+			full = getPath(currFolder);
+		}
+
+		int length = (int)path.size();
+		string step = "";
+		for (int i = 0; i <= length; ++i)
+		{
+			if (i < length && path[i] != '/')//collect letters until we hit a '/' or the end of the path
+			{
+				step += path[i];
+				continue;
+			}
+
+
+			if (step == "")
+			{
+				//empty step, e.g. the first '/' of an absolute path
+			}
+			else if (step == "..")
+			{
+				if (full == "/")
+				{
+					return nullptr;   //nothing above the root
+				}
+				//find the last '/' and cut everything after it
+				int lastSlash = 0;
+				for (int j = 0; j < (int)full.size(); ++j)
+				{
+					if (full[j] == '/')
+					{
+						lastSlash = j;
+					}
+				}
+				if (lastSlash == 0)
+				{
+					full = "/";       //e.g. "/university" -> "/"
+				}
+				else
+				{
+					full = full.substr(0, lastSlash);
+				}
+			}
+			else
+			{
+				if (full == "/")
+				{
+					full = full + step;
+				}
+				else
+				{
+					full = full + "/" + step;
+				}
+			}
+			step = "";
+		}
+
+		Node** found = pathTable.find(full);
+		if (found == nullptr)
+		{
+			return nullptr;
+		}
+		return *found;
+	}
+
+	Node* createNode(const string& name, bool isFolder)
+	{
+		if (isValidName(name) == false)
+		{
+			cout << "error: invalid name \"" << name << "\"" << endl;
+			return nullptr;
+		}
+		string folderPath = getPath(currFolder);
+		string newPath;
+		if (folderPath == "/")
+		{
+			newPath = "/" + name;
+		}
+		else
+		{
+			newPath = folderPath + "/" + name;
+		}
+		if (pathTable.find(newPath) != NULL)
+		{
+			cout << "error: " << name << " already exists in " << folderPath << endl;
+			return NULL;
+		}
+		if (isFolder == false && docCount >= 50)
+		{
+			cout << "error: limit of 50 documents reached" << endl;
+			return NULL;
+		}
+		Node* node = new Node(name, isFolder);
+		node->parent = currFolder;
+		currFolder->children.push(node);//tree
+		pathTable.insert(newPath, node);//path
+		return node;
+	}
+	void mkdir(const string& name)
+	{
+		createNode(name, true);
+	}
+	void newFile(const string& name, int tick)
+	{
+		Node* node = createNode(name, false);
+		if (node == NULL)
+		{
+			return;
+		}
+		node->fileId = nextFileId;
+		++nextFileId;
+		node->lastModified = tick;
+		++docCount;
+		cout << "created " << name << " (F" << node->fileId << ")" << endl;
+	}
+	void cd(const string& path)
+	{
+		if (path == ".." && currFolder == root)
+		{
+			cout << "error: already at root" << endl;
+			return;
+		}
+		Node* trgt = resolvePath(path);
+		if (trgt == NULL)
+		{
+			cout << "error: " << path << " does not exist" << endl;
+			return;
+		}
+		if (trgt->isFolder == false)
+		{
+			cout << "error: " << path << " is not a folder" << endl;
+			return;
+		}
+		currFolder = trgt;
+		openedDoc = NULL;//cd closese it
+	}
+	void pwd()
+	{
+		cout << getPath(currFolder) << endl;
+	}
+	void open(const string& path)
+	{
+		Node* target = resolvePath(path);
+		if (target == nullptr)
+		{
+			cout << "error: " << path << " does not exist" << endl;
+			return;
+		}
+		if (target->isFolder)
+		{
+			cout << "error: " << path << " is a folder, not a document" << endl;
+			return;
+		}
+		openedDoc= target;
+		currFolder= target->parent; //prompt shows the doc's own folder
+	}
+	
+
+
+
+
+
+	//the thing before the dollar sign cuh
+	string breadcrumb()
+	{
+		DynamicArray<string> segments; 	//collect names from the bottom up... like segments[0] is the v last one
+		if (openedDoc!= nullptr)
+		{
+			segments.push(openedDoc->name);
+		}
+		Node* temp = currFolder;
+		while (temp != root)
+		{
+			segments.push(temp->name);
+			temp = temp->parent;
+		}
+		string full = "root"; //full version : root, then the segments top - down
+		for (int i = segments.getCount() - 1; i >= 0; --i)
+		{
+			full = full + " > " + segments[i];
+		}
+		if ((int)full.size() <= 40)
+		{
+			return full;
+		}
+		string prefix = "root > ... > ";//keep adding segments from the right while it fits
+		string tail = segments[0];
+		for (int i = 1; i < segments.getCount(); ++i)
+		{
+			string candidate = segments[i] + " > " + tail;
+			if ((int)(prefix.size() + candidate.size()) > 40)
+			{
+				break;
+			}
+			tail = candidate;
+		}
+		return prefix + tail;
+	}
+
+
+
+	string getExtension(const string& name)
+	{
+		int lastDot = -1;
+		for (int i = 0; i < name.size(); ++i)
+		{
+			if (name[i] == '.')
+			{
+				lastDot = i;
+			}
+		}
+		if (lastDot == -1)
+		{
+			return "";
+		}
+		return name.substr(lastDot);   //from lastDot to the end
+	}
+	int getLineCount(Node* file) 
+	{
+		return 0;
+	}
+	int getSize(Node* file)
+	{
+		return 0;
+	}
+	//both need 5.3 done to do
+
+	void props(const string& path) //properties type shi of file.txt or .allat
+	{
+		Node* target = resolvePath(path);
+		if (target == nullptr)
+		{
+			cout << "error: " << path << " does not exist" << endl;
+			return;
+		}
+		if (target->isFolder == true)
+		{
+			cout << "error: only files have properties" << endl;
+			return;
+		}
+
+		cout << "name: " << target->name << endl;
+		cout << "extension: " << getExtension(target->name) << endl;
+		cout << "lines: " << getLineCount(target) << endl;
+		cout << "size: " << getSize(target) << " bytes" << endl;
+		cout << "last modified: t=" << target->lastModified << endl;
+		if (target->star == true)
+		{
+			cout << "starred: yes" << endl;
+		}
+		else
+		{
+			cout << "starred: no" << endl;
+		}
+	}
+
+	void star(const string& path)
+	{
+		Node* temp = resolvePath(path);
+		if (temp == nullptr)
+		{
+			cout << "error: " << path << " does not exist" << endl;
+			return;
+		}
+		if (temp->isFolder == true) //ainnoway we putting a star w a folder.. files only... no diddying
+		{
+			cout << "error: only files can be starred" << endl;
+			return;
+		}
+		if (temp->star == true)
+		{
+			cout << "error: " << temp->name << " is already starred" << endl;
+		}
+		else temp->star = true;
+	}
+
+	void unstar(const string& path)
+	{
+		Node* temp = resolvePath(path);
+		if (temp == nullptr)
+		{
+			cout << "error: " << path << " does not exist" << endl;
+			return;
+		}
+		if (temp->isFolder == true)
+		{
+			cout << "error: only files can be starred" << endl;
+			return;
+		}
+		if (temp->star == false)
+		{
+			cout << "error: " << temp->name << " is not starred" << endl;
+		}
+		else temp->star = false;
+	}
+
+
+
+	char toLower(char c)
+	{
+		if (c >= 65 && c <= 90)
+		{
+			return c + 32;
+		}
+		else return c;
+	}
+	int compareText(const string& a, const string& b)
+	{
+		int i = 0;
+		while (i < (int)a.size() && i < (int)b.size())
+		{
+			char x = toLower(a[i]);
+			char y = toLower(b[i]);
+			if (x != y)
+			{
+				return x - y;
+			}
+			++i;
+		}
+		return (int)a.size() - (int)b.size();
+	}
+	int compareNodes(Node* a, Node* b, const string& key)
+	{
+		if (key == "size")
+		{
+			return getSize(a) - getSize(b);
+		}
+		if (key == "modified")
+		{
+			return a->lastModified - b->lastModified;
+		}
+		if (key == "ext")
+		{
+			return compareText(getExtension(a->name), getExtension(b->name));
+		}
+		return compareText(a->name, b->name);   //"name"
+	}
+};

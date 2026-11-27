@@ -750,7 +750,7 @@ public:
 			operations.pop(dummyval);
 		}
 
-		cout << "discarded " << size << " stage operations" << endl;
+		cout << "discarded " << size << " stage ops" << endl;
 		return true;
 	}
 };
