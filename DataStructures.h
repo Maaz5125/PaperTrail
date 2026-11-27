@@ -569,7 +569,7 @@ public:
 
 
 
-void stableMergeSort(DynamicArray<int>& items, int first, int last, bool descending = false)
+inline void stableMergeSort(DynamicArray<int>& items, int first, int last, bool descending = false)
 {
     if (first >= last)
     {
