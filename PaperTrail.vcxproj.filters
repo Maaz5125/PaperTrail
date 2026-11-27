@@ -26,5 +26,8 @@
     <ClInclude Include="Header1.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\data Proj\PaperTrail-main\fivePointTwo.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>
