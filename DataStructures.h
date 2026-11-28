@@ -80,7 +80,19 @@ public:
         items[count - 1] = T{};//resets the last element
         count--;
     }
-
+    //additions made by member 3 cuz he always last frfr
+    void removeAT(int index)
+    {
+        if (index <= 0 || index >= count)
+        {
+            return;
+        }
+        for (int i = index, i < count - 1;++i)
+        {
+            items[i] = items[i + 1]; //ez left shifting
+        }
+        pop();
+    }
 
     ~DynamicArray()
     {
