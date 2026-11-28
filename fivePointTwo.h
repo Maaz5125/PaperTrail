@@ -5,19 +5,21 @@
 using namespace std;
 struct Node
 {
+
+
 	string name;
 	//Node* left;
 	//Node* right;
 	DynamicArray<Node*> children; //cuz N-ary tree rather than bi 
-	Node* parent;
+	Node* parent = NULL;
 	string properties;
 	string folderPath;
 	bool isFolder;
 	//file shi
-	int lastModified =0;
-//	int createdTick;
-	int fileId =0;
-	bool star =false;
+	int lastModified = 0;
+	//	int createdTick;
+	int fileId = 0;
+	bool star = false;
 	//recycling shi under here
 	int binNumber = 0;
 	Node(string n, bool fol)
@@ -40,8 +42,8 @@ class explorer
 	HashMap<string, Node*> pathTable;
 	Node* currFolder;
 	Node* openedDoc;
-	int nextFileId =0;
-	int nextBinNo = 0;
+	int nextFileId = 1;
+	int nextBinNo = 1;
 	int docCount = 0;
 public:
 	explorer()
@@ -65,19 +67,19 @@ public:
 		{
 			return false;
 		}
-			int verifier = 0;
-			for (int i = 0;i < name.size();++i)
+		int verifier = 0;
+		for (int i = 0;i < name.size();++i)
+		{
+			if ((name[i] >= 65 && name[i] <= 90) || (name[i] >= 97 && name[i] <= 122 || (name[i] >= 48 && name[i] <= 57) || name[i] == '.' || name[i] == '-' || name[i] == '_'))
 			{
-				if ((name[i] >= 65 && name[i] <= 90) || (name[i] >= 97 && name[i] <= 122 || (name[i] >= 48 && name[i] <= 57) || name[i] == '.' || name[i] == '-' || name[i] == '_'))
-				{
-					++verifier;
-				}
+				++verifier;
 			}
-			if (verifier == name.size())
-			{
-				return true;
-			}
-			else return false;
+		}
+		if (verifier == name.size())
+		{
+			return true;
+		}
+		else return false;
 	}
 
 	/*string getPath()
@@ -278,10 +280,10 @@ public:
 			cout << "error: " << path << " is a folder, not a document" << endl;
 			return;
 		}
-		openedDoc= target;
-		currFolder= target->parent; //prompt shows the doc's own folder
+		openedDoc = target;
+		currFolder = target->parent; //prompt shows the doc's own folder
 	}
-	
+
 
 
 
@@ -291,7 +293,7 @@ public:
 	string breadcrumb()
 	{
 		DynamicArray<string> segments; 	//collect names from the bottom up... like segments[0] is the v last one
-		if (openedDoc!= nullptr)
+		if (openedDoc != nullptr)
 		{
 			segments.push(openedDoc->name);
 		}
@@ -340,9 +342,9 @@ public:
 		{
 			return "";
 		}
-		return name.substr(lastDot);   //from lastDot to the end
+		return name.substr(lastDot);//from lastDot to the end
 	}
-	int getLineCount(Node* file) 
+	int getLineCount(Node* file)
 	{
 		return 0;
 	}
@@ -462,4 +464,384 @@ public:
 		}
 		return compareText(a->name, b->name);   //"name"
 	}
+
+	void sortNodes(DynamicArray<Node*>& items, int first, int last, const string& key, bool descending)
+	{
+		if (first >= last)
+		{
+			return;
+		}
+		int mid = first + (last - first) / 2;
+		sortNodes(items, first, mid, key, descending);
+		sortNodes(items, mid + 1, last, key, descending);
+		int length = last - first + 1;
+		Node** merged = new Node * [length];
+		int left = first;
+		int right = mid + 1;
+		int next = 0;
+		while (left <= mid && right <= last)
+		{
+			int result = compareNodes(items[left], items[right], key);
+			bool takeLft;
+			if (descending == true)
+			{
+				takeLft = result >= 0;
+			}
+			else
+			{
+				takeLft = result <= 0;
+			}
+			if (takeLft == true)
+			{
+				merged[next++] = items[left++];
+			}
+			else
+			{
+				merged[next++] = items[right++];
+			}
+		}
+		while (left <= mid)
+		{
+			merged[next++] = items[left++];
+		}
+		while (right <= last)
+		{
+			merged[next++] = items[right++];
+		}
+		for (int i = 0;i < length;++i)
+		{
+			items[first + i] = merged[i];
+		}
+		delete[] merged;//kaboom
+	}
+
+	// ls work begins here, night of 28th after left from 27
+
+	string padRight(const string& txt, int width)
+	{
+		string printable = txt;
+		while (printable.size() < width)
+		{
+			printable += " ";
+		}
+		return printable;
+
+	}
+	string padLeft(const string& txt, int width)
+	{
+		string printable = txt;
+		while (printable.size() < width)
+		{
+			printable = " " + printable;
+		}
+		return printable;
+	}
+
+	void printFileRow(Node* dooc)
+	{
+		string printable;
+		if (dooc->star == true)
+		{
+			printable = "* ";
+		}
+		else
+		{
+			printable = " ";
+		}
+		printable += padRight(dooc->name, 17);
+		printable += to_string(getLineCount(dooc)) + " lines"; //it will work when sadat ka kaam done
+		printable += padLeft(to_string(getSize(dooc)), 6) + " B t=" + to_string(dooc->lastModified);
+		cout << printable << endl;
+	}
+
+
+
+	//oui
+	void ls(const string& key, const string& orderr)
+	{
+		if (key != "name" && key != "modified" && key != "size" && key != "ext")
+		{
+			cout << "error: usage: ls [name|modified|size|ext] [asc|desc]" << endl;
+			return;
+		}
+		if (orderr != "asc" && orderr != "desc")
+		{
+			cout << "error: usage: ls [name|modified|size|ext] [asc|desc]" << endl;
+			return;
+		}
+		bool descending = false;
+		if (orderr == "desc")
+		{
+			descending = true;
+		}
+		DynamicArray<Node*> starredFile;
+		DynamicArray<Node*> folders;
+		DynamicArray<Node*> otherFiles;
+		for (int i = 0; i < currFolder->children.getCount();++i)
+		{
+			Node* temp = currFolder->children[i];
+			if (temp->isFolder == true)
+			{
+				folders.push(temp);
+			}
+			else if (temp->star == true)
+			{
+				starredFile.push(temp);
+			}
+			else otherFiles.push(temp); //if it aint even that then i'm thora sa restarded
+		}
+		//sort allat 3 cuh
+		sortNodes(starredFile, 0, starredFile.getCount() - 1, key, descending);
+		sortNodes(folders, 0, folders.getCount() - 1, "name", false);//always A to Z
+		sortNodes(otherFiles, 0, otherFiles.getCount() - 1, key, descending);
+
+		//ez
+		for (int i = 0; i < starredFile.getCount(); ++i)
+		{
+			printFileRow(starredFile[i]);
+		}
+		for (int i = 0; i < folders.getCount(); ++i)
+		{
+			cout << "  " << folders[i]->name << "/" << endl;
+		}
+		for (int i = 0; i < otherFiles.getCount(); ++i)
+		{
+			printFileRow(otherFiles[i]);
+		}
+	}
+
+	void removePaths(Node* temp, const string& path)
+	{
+		pathTable.remove(path);
+		for (int i = 0;i < temp->children.getCount();++i)
+		{
+			Node* temp2 = temp->children[i];
+			removePaths(temp2, path + "/" + temp2->name);//rem paths js like that
+		}
+	}
+	void addPaths(Node* temp, const string& path)
+	{
+		pathTable.insert(path, temp);
+		for (int i = 0;i < temp->children.getCount();++i)
+		{
+			Node* temp2 = temp->children[i];
+			addPaths(temp2, path + "/" + temp2->name); //same shi but this time add
+		}
+	}
+	string joinPath(const string& folderPath, const string& name)
+	{
+		if (folderPath == "/")
+		{
+			return "/" + name;
+		}
+		else
+		{
+			return folderPath + "/" + name;
+		}
+	}
+	bool isIn(Node* temp, Node* target)
+	{
+		Node* temp2 = temp;
+		while (temp2 != NULL)
+		{
+			if (temp2 == target)
+			{
+				return true;
+			}
+			temp2 = temp2->parent;
+		}
+		return false;
+	}
+	void rm(const string& path)
+	{
+		Node* parent = NULL;
+		Node* temp = resolvePath(path);
+		if (temp == NULL)
+		{
+			cout << "error: " << path << " does not exist" << endl;
+			return;
+		}
+		if (temp == root)
+		{
+			cout << "error: cannot remove the root" << endl;
+			return;
+		}
+		Node* oldparent = temp->parent;
+		temp->folderPath = getPath(oldparent);
+		removePaths(temp, getPath(temp));
+
+		for (int i = 0;i < oldparent->children.getCount();++i)
+		{
+			if (oldparent->children[i] == temp)
+			{
+				oldparent->children.removeAT(i);
+				break;
+			}
+		}
+		//send bin asap
+		temp->parent = recycleBin;
+		recycleBin->children.push(temp);
+		temp->binNumber = nextBinNo;
+		++nextBinNo;
+
+		//case of if we in the file wehn del
+
+		if (openedDoc != nullptr && isIn(openedDoc, temp) == true)
+		{
+			openedDoc = nullptr;
+		}
+		if (isIn(currFolder, temp) == true)
+		{
+			currFolder = oldparent;
+		}
+
+		if (temp->isFolder == true)
+		{
+			cout << "moved " << temp->name << "/ to the recycle bin as item " << temp->binNumber << endl;
+		}
+		else
+		{
+			cout << "moved " << temp->name << " to the recycle bin as item " << temp->binNumber << endl;
+		}
+	}
+	int countDocs(Node* node)
+	{
+		if (node->isFolder == false)
+		{
+			return 1;
+		}
+		int counter = 0;
+		for (int i = 0;i < node->children.getCount();++i)
+		{
+			counter += countDocs(node->children[i]);
+
+		}
+		return counter;
+	}
+
+
+
+	//printing shiyt
+	void bin()
+	{
+		if (recycleBin->children.getCount() == 0)
+		{
+			cout << "the bin is empty" << endl;
+			return;
+		}
+		for (int i = 0; i < recycleBin->children.getCount(); ++i)
+		{
+			Node* temp = recycleBin->children[i];
+			string printable = to_string(temp->binNumber) + "  ";
+			if (temp->isFolder)
+			{
+				int docs = countDocs(temp);
+				printable += padRight(temp->name + "/", 15) + "from " + temp->folderPath;
+				printable += "   (" + to_string(docs) + " documents)";
+			}
+			else
+			{
+				printable += padRight(temp->name, 15) + "from " + temp->folderPath;
+			}
+			cout << printable << endl;
+		}
+	}
+
+	string addRestored(const string& name)
+	{
+		string ext = getExtension(name);
+		string base = name.substr(0, name.size() - ext.size());
+		return base + "_restored" + ext;
+	}
+
+	void reStore(int n)
+	{
+		Node* temp = NULL;
+		int index = -1;
+		for (int i = 0;i < recycleBin->children.getCount();++i)
+		{
+			if (recycleBin->children[i]->binNumber == n)
+			{
+				temp = recycleBin->children[i];
+				index = i;
+				break;
+			}
+		}
+		if (temp == NULL)
+		{
+			cout << "error: the bin has no item " << n << endl;
+			return;
+		}
+		Node* target = root;
+		bool available = false;
+		Node** found = pathTable.find(temp->folderPath);
+		if (found != nullptr && (*found)->isFolder)
+		{
+			target = *found;
+			available = true;
+		}
+		string oldName = temp->name;
+		bool taken = false; //:)
+		string folderPathh = getPath(target);
+		while (pathTable.find(joinPath(folderPathh, temp->name)) != nullptr)
+		{
+			temp->name = addRestored(temp->name);
+			taken = true;
+		}
+		//move it from the bin back into the tree
+		recycleBin->children.removeAT(index);//removeAt(index);
+		temp->parent = target;
+		target->children.push(temp);
+		string newPath = joinPath(folderPathh, temp->name);
+		addPaths(temp, newPath);
+		temp->binNumber = 0;
+
+		cout << "restored " << newPath;
+		if (available == false && taken == true)
+		{
+			cout << " (its folder is not available; " << oldName << " was taken)";
+		}
+		else if (available == false)
+		{
+			cout << " (its folder " << temp->folderPath << " is not available)";
+		}
+		else if (taken == true)
+		{
+			cout << " (" << oldName << " was taken)";
+		}
+		cout << endl;
+		temp->folderPath = "";
+	}
+
+	void emptybin()
+	{
+		int items = recycleBin->children.getCount();
+		int docs = 0;
+		//count first, then delete... after delete there's nothing left to count
+		for (int i = 0; i < items; ++i)
+		{
+			docs += countDocs(recycleBin->children[i]);
+			delete recycleBin->children[i];
+		}
+		while (recycleBin->children.empty() == false)
+		{
+			recycleBin->children.pop();
+		}
+		docCount -= docs;   //freed docs stop counting toward the 50
+		cout << "emptied the bin: " << items;
+		if (items == 1)
+		{
+			cout << " item";
+		}
+		else cout << " items";
+		cout << " deleted permanently, " << docs;
+		if (docs == 1)
+		{
+			cout << " document";
+		}
+		else cout << " documents";
+		cout << " freed" << endl;
+	}
+	//hmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+		//izko commit kr???????????????????????
 };
