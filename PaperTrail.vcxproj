@@ -142,6 +142,7 @@
     <ClCompile Include="PaperTrail.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Commit(5,5).h" />
     <ClInclude Include="fivePointTwo.h" />
     <ClInclude Include="DataStructures.h" />
     <ClInclude Include="Document.h" />
