@@ -57,6 +57,11 @@ public:
         return items[index];
     }
 
+    const T& operator[](int index) const
+    {
+        return items[index];
+    }
+
     bool push(const T& value)
     {
         if (count < capacity)
@@ -83,11 +88,11 @@ public:
     //additions made by member 3 cuz he always last frfr
     void removeAT(int index)
     {
-        if (index <= 0 || index >= count)
+        if (index < 0 || index >= count)
         {
             return;
         }
-        for (int i = index, i < count - 1;++i)
+        for (int i = index; i < count - 1; ++i)
         {
             items[i] = items[i + 1]; //ez left shifting
         }
@@ -629,3 +634,638 @@ inline void stableMergeSort(DynamicArray<int>& items, int first, int last, bool 
 
     delete[] merged;
 }
+
+
+
+
+//b+ tree for the search index
+struct SearchPosting
+{
+    int fileId;
+    long long lineId;
+
+    bool operator<(const SearchPosting& other) const
+    {
+        if (fileId != other.fileId)
+        {
+            return fileId < other.fileId;
+        }
+        return lineId < other.lineId;
+    }
+
+
+    bool operator==(const SearchPosting& other) const
+    {
+        return fileId == other.fileId && lineId == other.lineId;
+    }
+};
+//fileid is the id of the file that contains the word
+//lineid is the id of the line that contains the word
+
+struct BPlusEntry
+{
+    string token;
+    DynamicArray<SearchPosting> postings;
+};
+//entry contain botht the key and its posting
+//key is the value it stores or what we search for
+template <int Order>
+struct BPlusNode
+{
+    bool isLeaf;
+    int count = 0; //counts entries in leaves and children in internal nodes
+    BPlusEntry* entries[Order]{};
+    BPlusNode* children[Order + 1]{};
+    string separators[Order];
+    string firstToken;
+    BPlusNode* next = nullptr;
+};
+
+
+template <int Order = 3>
+class BPlusTree
+{
+    BPlusNode<Order>* root = nullptr;
+
+public:
+    static void free_nodes(BPlusNode<Order>* node)
+    {
+        if (node == nullptr)
+        {
+            return;
+        }
+        for (int i = 0; i < node->count; i++)
+        {
+            if (node->isLeaf)
+            {
+                delete node->entries[i];
+            }
+            else
+            {
+                free_nodes(node->children[i]);
+            }
+        }
+        delete node;
+    }
+
+    /*
+    update an internal node after its children change
+    the first child gives the node its smallest token
+    every other child gives the separator to its left
+    seperator is liek a array of words like  ["flour", "honey"]
+    */
+    static void update_separators(BPlusNode<Order>* node)
+    {
+        for (int i = 0; i < node->count; i++)
+        {
+            const BPlusNode<Order>* child = node->children[i];
+
+            string first;
+
+            if (child->isLeaf)
+            {
+                first = child->entries[0]->token;
+            }
+            else
+            {
+                first = child->firstToken;
+            }
+
+            if (i == 0)
+            {
+                node->firstToken = first;
+            }
+            else
+            {
+                node->separators[i - 1] = first;
+            }
+        }
+    }
+
+    static int child_index(const BPlusNode<Order>* node, const string& token)
+    {
+        for (int i = 0; i < node->count - 1; i++)
+        {
+            if (token < node->separators[i])
+            {
+                return i;
+            }
+        }
+
+        return node->count - 1;
+    }
+
+    static int entry_index(const BPlusNode<Order>* leaf, const string& token)
+    {
+        for (int i = 0; i < leaf->count; i++)
+        {
+            if (token <= leaf->entries[i]->token)
+            {
+                return i;
+            }
+        }
+
+        return leaf->count;
+    }
+
+    static int posting_index(const DynamicArray<SearchPosting>& postings, const SearchPosting& posting)
+    {
+        int first = 0;
+        int last = postings.getCount();
+        while (first < last)
+        {
+            int middle = first + (last - first) / 2;
+            if (postings[middle] < posting)
+            {
+                first = middle + 1;
+            }
+            else
+            {
+                last = middle;
+            }
+        }
+        return first;
+    }
+
+    const BPlusNode<Order>* find_leaf(const string& token) const
+    {
+        const BPlusNode<Order>* node = root;
+        while (node != nullptr && !node->isLeaf)
+        {
+            node = node->children[child_index(node, token)];
+        }
+        return node;
+    }
+
+    //move the entry with its posting list
+    template <typename T>
+    static void insert_pointer(T** items, int index, int count, T* item)
+    {
+        for (int i = count; i > index; i--)
+        {
+            items[i] = items[i - 1];
+        }
+        items[index] = item;
+    }
+
+    template <typename T>
+    static T* remove_pointer(T** items, int index, int count)
+    {
+        T* item = items[index];
+        for (int i = index; i + 1 < count; i++)
+        {
+            items[i] = items[i + 1];
+        }
+        items[count - 1] = nullptr;
+        return item;
+    }
+
+    static BPlusNode<Order>* split_node(BPlusNode<Order>* node)
+    {
+        BPlusNode<Order>* right = new BPlusNode<Order>{node->isLeaf};
+        int leftCount = node->count / 2;
+        right->count = node->count - leftCount;
+        if (node->isLeaf)
+        {
+            for (int i = 0; i < right->count; i++)
+            {
+                right->entries[i] = node->entries[leftCount + i];
+                node->entries[leftCount + i] = nullptr;
+            }
+            right->next = node->next;
+            node->next = right;
+        }
+        else
+        {
+            for (int i = 0; i < right->count; i++)
+            {
+                right->children[i] = node->children[leftCount + i];
+                node->children[leftCount + i] = nullptr;
+            }
+            update_separators(right);
+        }
+        node->count = leftCount;
+        if (!node->isLeaf)
+        {
+            update_separators(node);
+        }
+        return right;
+    }
+
+    static bool insert_recursive(BPlusNode<Order>* node, const string& token,
+                                 const SearchPosting& posting, BPlusNode<Order>*& newRight)
+    {
+        if (node->isLeaf)
+        {
+            int index = entry_index(node, token);
+            if (index < node->count && node->entries[index]->token == token)
+            {
+                DynamicArray<SearchPosting>& postings = node->entries[index]->postings;
+                int position = posting_index(postings, posting);
+                if (position < postings.getCount() && postings[position] == posting)
+                {
+                    return false;
+                }
+                if (!postings.push(posting))
+                {
+                    return false;
+                }
+                for (int i = postings.getCount() - 1; i > position; i--)
+                {
+                    postings[i] = postings[i - 1];
+                }
+                postings[position] = posting;
+                return true;
+            }
+
+            BPlusEntry* entry = new BPlusEntry{token, {}};
+            entry->postings.push(posting);
+            insert_pointer(node->entries, index, node->count, entry);
+            node->count++;
+            if (node->count == Order)
+            {
+                newRight = split_node(node);
+            }
+            return true;
+        }
+
+        int index = child_index(node, token);
+        BPlusNode<Order>* childRight = nullptr;
+        if (!insert_recursive(node->children[index], token, posting, childRight))
+        {
+            return false;
+        }
+        if (childRight != nullptr)
+        {
+            insert_pointer(node->children, index + 1, node->count, childRight);
+            node->count++;
+        }
+        //use the first token on the right as the separator
+        //for an internal split the separator moves up to the parent
+        update_separators(node);
+        if (node->count > Order)
+        {
+            newRight = split_node(node);
+        }
+        return true;
+    }
+
+    /*
+    fix a child that has too few entries or children after a delete
+    borrow one item from a sibling that has more than the minimum
+    if neither sibling can lend then merge and remove the extra child pointer
+    the caller refreshes the parent and checks for underflow one level up
+    */
+    static void fix_underflow(BPlusNode<Order>* parent, int index)
+    {
+        BPlusNode<Order>* child = parent->children[index];
+        int minimum;
+        if (child->isLeaf)
+        {
+            minimum = Order / 2;
+        }
+        else
+        {
+            minimum = (Order + 1) / 2;
+        }
+        if (child->count >= minimum)
+        {
+            return;
+        }
+
+        BPlusNode<Order>* left = nullptr;
+        if (index > 0)
+        {
+            left = parent->children[index - 1];
+        }
+        BPlusNode<Order>* right = nullptr;
+        if (index + 1 < parent->count)
+        {
+            right = parent->children[index + 1];
+        }
+        bool fromLeft = left != nullptr && left->count > minimum;
+        bool fromRight = right != nullptr && right->count > minimum;
+        if (fromLeft || fromRight)
+        {
+            BPlusNode<Order>* sibling;
+            int from;
+            int to;
+            if (fromLeft)
+            {
+                sibling = left;
+                from = sibling->count - 1;
+                to = 0;
+            }
+            else
+            {
+                sibling = right;
+                from = 0;
+                to = child->count;
+            }
+            if (child->isLeaf)
+            {
+                BPlusEntry* entry = remove_pointer(sibling->entries, from, sibling->count);
+                insert_pointer(child->entries, to, child->count, entry);
+            }
+            else
+            {
+                BPlusNode<Order>* moved = remove_pointer(sibling->children, from, sibling->count);
+                insert_pointer(child->children, to, child->count, moved);
+            }
+            sibling->count--;
+            child->count++;
+            if (!child->isLeaf)
+            {
+                update_separators(sibling);
+                update_separators(child);
+            }
+            return;
+        }
+
+        //merge into the left node when neither sibling can lend an item
+        int leftIndex = index;
+        if (index > 0)
+        {
+            leftIndex = index - 1;
+        }
+        left = parent->children[leftIndex];
+        right = parent->children[leftIndex + 1];
+        for (int i = 0; i < right->count; i++)
+        {
+            if (left->isLeaf)
+            {
+                left->entries[left->count + i] = right->entries[i];
+            }
+            else
+            {
+                left->children[left->count + i] = right->children[i];
+            }
+        }
+        left->count += right->count;
+        if (left->isLeaf)
+        {
+            left->next = right->next;
+        }
+        else
+        {
+            update_separators(left);
+        }
+        remove_pointer(parent->children, leftIndex + 1, parent->count);
+        parent->count--;
+        delete right;
+    }
+
+    static bool remove_recursive(BPlusNode<Order>* node, const string& token,
+                                 const SearchPosting& posting)
+    {
+        if (node->isLeaf)
+        {
+            int index = entry_index(node, token);
+            if (index == node->count || node->entries[index]->token != token)
+            {
+                return false;
+            }
+            DynamicArray<SearchPosting>& postings = node->entries[index]->postings;
+            int position = posting_index(postings, posting);
+            if (position == postings.getCount() || !(postings[position] == posting))
+            {
+                return false;
+            }
+
+            postings.removeAT(position);
+            if (postings.empty())
+            {
+                delete remove_pointer(node->entries, index, node->count);
+                node->count--;
+            }
+            return true;
+        }
+
+        int index = child_index(node, token);
+        if (!remove_recursive(node->children[index], token, posting))
+        {
+            return false;
+        }
+
+
+        fix_underflow(node, index);
+        update_separators(node);
+        return true;
+    }
+
+    BPlusTree() = default;
+    BPlusTree(const BPlusTree&) = delete;
+    BPlusTree& operator=(const BPlusTree&) = delete;
+
+    ~BPlusTree()
+    {
+        free_nodes(root);
+    }
+
+    //return false if the posting is already there
+    bool add_posting(const string& token, const SearchPosting& posting)
+    {
+        if (root == nullptr)
+        {
+            root = new BPlusNode<Order>{true};
+        }
+        BPlusNode<Order>* newRight = nullptr;
+        if (!insert_recursive(root, token, posting, newRight))
+        {
+            return false;
+        }
+        if (newRight != nullptr)
+        {
+            BPlusNode<Order>* newRoot = new BPlusNode<Order>{false};
+            newRoot->children[0] = root;
+            newRoot->children[1] = newRight;
+            newRoot->count = 2;
+            update_separators(newRoot);
+            root = newRoot;
+        }
+        return true;
+    }
+
+    bool remove_posting(const string& token, const SearchPosting& posting)
+    {
+        if (root == nullptr || !remove_recursive(root, token, posting))
+        {
+            return false;
+        }
+        if (root->isLeaf && root->count == 0)
+        {
+            delete root;
+            root = nullptr;
+        }
+        else if (!root->isLeaf && root->count == 1)
+        {
+            BPlusNode<Order>* oldRoot = root;
+            root = oldRoot->children[0];
+            delete oldRoot;
+        }
+        return true;
+    }
+
+    //use the list before changing the tree
+    const DynamicArray<SearchPosting>* find_postings(const string& token) const
+    {
+        const BPlusNode<Order>* leaf = find_leaf(token);
+        if (leaf == nullptr)
+        {
+            return nullptr;
+        }
+        int index = entry_index(leaf, token);
+        if (index == leaf->count || leaf->entries[index]->token != token)
+        {
+            return nullptr;
+        }
+        return &leaf->entries[index]->postings;
+    }
+
+    /*
+
+    int count_matches(const string& prefix) const
+    {
+        const BPlusNode<Order>* leaf = find_leaf(prefix);
+        if (leaf == nullptr)
+        {
+            return 0;
+        }
+
+        int index = entry_index(leaf, prefix);
+        int matches = 0;
+        while (leaf != nullptr)
+        {
+
+            for (; index < leaf->count; index++)
+            {
+                const BPlusEntry* entry = leaf->entries[index];
+                if (entry->token.compare(0, prefix.size(), prefix) != 0)
+                {
+                    return matches;
+                }
+
+                matches += entry->postings.getCount();
+            }
+
+            leaf = leaf->next;
+            index = 0;
+        }
+
+        return matches;
+    }
+    */
+
+    //append matching entries in leaf order and use them before changing the tree
+    bool scan_prefix(const string& prefix, DynamicArray<const BPlusEntry*>& entries) const
+    {
+        const BPlusNode<Order>* leaf = find_leaf(prefix);
+        if (leaf == nullptr)
+        {
+            return true;
+        }
+        int index = entry_index(leaf, prefix);
+        while (leaf != nullptr)
+        {
+            for (; index < leaf->count; index++)
+            {
+                const BPlusEntry* entry = leaf->entries[index];
+                if (entry->token.compare(0, prefix.size(), prefix) != 0)
+                {
+                    return true;
+                }
+                if (!entries.push(entry))
+                {
+                    return false;
+                }
+            }
+            leaf = leaf->next;
+            index = 0;
+        }
+        return true;
+    }
+};
+
+
+#include <string>
+
+using namespace std;
+
+class BloomFilter
+{
+private:
+    static const int BYTE_COUNT = 4096;
+    static const int BIT_COUNT = BYTE_COUNT * 8;
+    static const int HASH_COUNT = 3;
+
+    unsigned char bits[BYTE_COUNT]{};
+
+    void word_hashes(const string& word, unsigned long long& first,  unsigned long long& step) const
+    {
+        first = 2166136261ULL;
+        step = 5381ULL;
+
+        for (unsigned char byte : word)
+        {
+            first = ((first ^ byte) * 16777619ULL) & 0xFFFFFFFFULL;
+            step = step * 33ULL + byte;
+        }
+
+        //make the djb2 step odd
+        if (step % 2 == 0)
+        {
+            step++;
+        }
+    }
+
+    unsigned long long hash_position(unsigned long long first, unsigned long long step,  int i) const
+    {
+        return (first + i * step) % BIT_COUNT;
+    }
+
+public:
+    void add_word(const string& word)
+    {
+        unsigned long long first;
+        unsigned long long step;
+        word_hashes(word, first, step);
+
+        for (int i = 0; i < HASH_COUNT; i++)
+        {
+            unsigned long long position = hash_position(first, step, i);
+            unsigned long long byteIndex = position / 8;
+            unsigned int mask = 1U << (position % 8);
+
+            bits[byteIndex] |= mask;
+        }
+    }
+
+    bool might_contain(const string& word) const
+    {
+        unsigned long long first;
+        unsigned long long step;
+        word_hashes(word, first, step);
+
+        for (int i = 0; i < HASH_COUNT; i++)
+        {
+            unsigned long long position = hash_position(first, step, i);
+            unsigned long long byteIndex = position / 8;
+            unsigned int mask = 1U << (position % 8);
+
+            if ((bits[byteIndex] & mask) == 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    void merge_filter(const BloomFilter& other)
+    {
+        for (int i = 0; i < BYTE_COUNT; i++)
+        {
+            bits[i] |= other.bits[i];
+        }
+    }
+};
