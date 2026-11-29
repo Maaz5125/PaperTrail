@@ -403,9 +403,8 @@ public:
 }	
 };
 
-// Fork helper: copies every line of source into the empty target, in order,
-// keeping the same LineIDs and authors. Needs a way to read lines from a
-// Document (add one in Document.h).
+//copy document lines
+
 bool copyDocumentLines(Document& source, Document& target)
 {
 	int totalLines = source.getLineCount();
