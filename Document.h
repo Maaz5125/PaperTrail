@@ -509,6 +509,22 @@ public:
 		print(node->right);
 	}
 
+	void print()
+	{
+		print(tree.getRoot());
+	}
+
+	int getLineCount() const
+	{
+		const LineNode* root = tree.getRoot();
+		return root != nullptr ? root->subTreeSize : 0;
+	}
+
+	LineNode* getLine(int lineNumber) const
+	{
+		return tree.select(lineNumber);
+	}
+
 	void countAuthors(LineNode* node, DynamicArray<string>& authorNames, DynamicArray<int>& authorLineCount)
 	{
 		if (node == nullptr)
