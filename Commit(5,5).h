@@ -244,7 +244,29 @@ public:
 
 		return com;
 	}
-
+	//addition made by ali
+	Commit* mergeCommit(Commit* targetHead, Commit* incomingHead, const DynamicArray<LineOperation>& applied, int tick)
+	{
+		Commit* com = makeCommit(targetHead, incomingHead, tick); //depth + both parents' refCount++
+		if (com == nullptr)
+		{
+			return nullptr;
+		}
+		for (int i = 0; i < applied.getCount(); i++)
+		{
+			if (!com->ops.push(applied[i]))
+			{
+				commits.remove(com->id);
+				targetHead->refCount--;
+				incomingHead->refCount--;
+				delete com;
+				return nullptr;
+			}
+		}
+		com->refCount++;        //the target document's head now points here
+		targetHead->refCount--; //and no longer points at the old head
+		return com;
+	}
 	// A second document now points at this commit (used by fork).
 	void addHead(Commit* commit)
 	{
@@ -428,3 +450,4 @@ bool copyDocumentLines(Document& source, Document& target)
 
 	return true;
 }
+
