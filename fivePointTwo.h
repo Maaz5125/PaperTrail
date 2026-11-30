@@ -2,11 +2,13 @@
 #pragma once
 #include <iostream>
 #include "DataStructures.h"
+#include "Document.h"
+#include "Commit(5,5).h"
 using namespace std;
 struct Node
 {
-
-
+	Document* doc = NULL;
+	Commit* head = NULL;
 	string name;
 	//Node* left;
 	//Node* right;
@@ -61,9 +63,9 @@ public:
 		delete root;
 		delete recycleBin;
 	}
-	bool isValidName(const string& name)
+	bool isValidName(const string& name) 
 	{
-		if (name.size() < 1 || name.size() > 32)
+		if (name.size() < 1 || name.size() > 32) //1-32 characters and allowed ones
 		{
 			return false;
 		}
@@ -114,7 +116,7 @@ public:
 		string printable = "";
 		while (temp != root)
 		{
-			printable = "/" + temp->name + printable;
+			printable = "/" + temp->name + printable; //prints type shi like uni/fast/dihsa/project.txt
 			temp = temp->parent;
 		}
 		return printable;
@@ -128,10 +130,10 @@ public:
 		}
 		else
 		{
-			full = getPath(currFolder);
+			full = getPath(currFolder); //start from folder we in cuh
 		}
 
-		int length = (int)path.size();
+		int length = path.size();
 		string step = "";
 		for (int i = 0; i <= length; ++i)
 		{
