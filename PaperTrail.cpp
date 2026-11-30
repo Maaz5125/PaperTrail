@@ -1,12 +1,856 @@
+/*
+=====================================================================
+  FUNCTION KEY: what you can call from main(), grouped by header
+  (reference only, nothing here runs)
+=====================================================================
+
+---- DataStructures.h (5.1) -----------------------------------------
+DynamicArray<T>   push(v) pop() removeAT(i) getCount() empty() [i]
+CircularQueue<T>  push(v) pop(out) get(i) getCount() empty()
+Stack<T>          push(v) pop() peek(out) isEmpty() clear()
+HashMap<K,V>      insert(k,v) find(k) -> V* or NULL   remove(k) getCount()
+BoundedMinHeap<T> (k)  push(item,score) pop(item,score)      -> 5.10 similar
+stableMergeSort(arr, first, last, desc)                  -> stable sort of ints
+BPlusTree<>       add_posting(tok,{fileId,lineId}) remove_posting(...)
+                  find_postings(tok) scan_prefix(prefix, entries)
+BloomFilter       add_word(w) might_contain(w) merge_filter(other)
+
+---- Document.h (5.3, 5.4): one Document per file Node --------------
+findLine(lineId)                -> LineNode* (LineID map, O(1))
+getLine(n)                      -> LineNode* at line n (AVL select)
+getLineCount()
+print()                         -> "1 [alice] text" for every line (show)
+authors()                       -> "alice 2 lines" ... (authors cmd)
+stageInsert(n, text, author)    -> insert n / add (add = lineCount+1)
+stageEdit(n, text, author)      -> edit n
+stageDelete(n)                  -> delete n
+getOperations()                 -> staged queue (count = staged N)
+clearOperations()               -> empty the queue AFTER a save
+discard()                       -> undo staged ops, prints result
+insertLine/deleteLine/editLine  -> raw ops by LineID (used by merge/view)
+global: lineCounter             -> last LineID handed out
+
+---- Commit(5,5).h (5.5): ONE CommitGraph for the whole program -----
+createRoot(tick)                -> root commit for a new document
+save(head, doc->getOperations(), tick) -> new commit (you move node->head)
+mergeCommit(tgtHead, incHead, applied, tick) -> used inside merge()
+addHead(commit)                 -> fork: second document points here
+release(commit)                 -> drop a head ref (emptybin / exit)
+printLog(head)                  -> log
+view(head, commitId, docName)   -> view cN
+findCommon(a, b, CommonResult&) -> common (ancestor, firstAhead, secondAhead)
+find(id)
+copyDocumentLines(src, dst)     -> fork: deep copy lines, same LineIDs
+
+---- fivePointTwo.h (5.2): explorer = folder tree --------------------
+Node fields: doc, head, name, isFolder, fileId, lastModified, star, parent
+mkdir(name)  newFile(name, tick, graph)  cd(path)  pwd()  open(path)
+breadcrumb()                    -> prompt text, print it + " $ "
+ls(key, order)                  -> key: name|modified|size|ext, order: asc|desc
+star(p) unstar(p) props: getSize(node), getLineCount(node), getExtension(n)
+rm(path)  bin()  reStore(n)  emptybin()
+resolvePath(path)               -> Node* or NULL (use for fork/merge/common)
+getPath(node)                   -> "/a/b.txt"
+
+---- fivepointsixMERGE.h (5.6) ---------------------------------------
+merge(exp, incomingName, targetName, graph, inputStream, tick)
+  (inputStream = cin, or the script stream so keep/take come from the file)
+
+---- 5.7.h (5.7 search) ----------------------------------------------
+WordBuffer.processSentence(text) -> tokenises a line
+update_index(op, fileId, tree)  -> call for every op on save/merge
+update_filter(filter, op)       -> call for every op on save/merge
+search(term, tree, fileIds, fileNames, docs, headFilters)
+copy_file_postings(tree, src, new) -> fork
+remove_file_postings(tree, id)  -> emptybin
+=====================================================================
+*/
+
 #include <iostream>
+#include <fstream>
+#include <string>
 #include "DataStructures.h"
 #include "Document.h"
 #include "fivePointTwo.h"
+#include "fivepointsixMERGE.h"
+#include "5.7.h"
+//never include FivePointFive.h, it defines Commit a 2nd time
 
 using namespace std;
 
-int main()
+//everything shared by all commands
+explorer files;
+CommitGraph graph;
+BPlusTree<> searchIndex;
+int tick = 0;//now(): +1 per command line
+
+//=================== small helpers ===================
+
+//reads the next space separated word from pos, moves pos past it
+string nextWord(const string& line, int& pos)
 {
-    cout << "Hello World!\n";
+	int length = (int)line.size();
+	while (pos < length && (line[pos] == ' ' || line[pos] == '\t'))
+	{
+		++pos;
+	}
+	string word;
+	while (pos < length && line[pos] != ' ' && line[pos] != '\t')
+	{
+		word += line[pos];
+		++pos;
+	}
+	return word;
+}
+
+//everything left after pos, without spaces on the ends
+string restOf(const string& line, int pos)
+{
+	int start = pos;
+	int end = (int)line.size() - 1;
+	while (start <= end && (line[start] == ' ' || line[start] == '\t'))
+	{
+		++start;
+	}
+	while (end >= start && (line[end] == ' ' || line[end] == '\t'))
+	{
+		--end;
+	}
+	if (start > end)
+	{
+		return "";
+	}
+	return line.substr(start, end - start + 1);
+}
+
+//splits the whole line into words (for commands with no quoted text)
+void splitWords(const string& line, DynamicArray<string>& words)
+{
+	int pos = 0;
+	while (true)
+	{
+		string word = nextWord(line, pos);
+		if (word == "")
+		{
+			break;
+		}
+		words.push(word);
+	}
+}
+
+//"..." -> text, \" becomes a quote. prints the error itself
+bool parseQuoted(const string& raw, string& text)
+{
+	int length = (int)raw.size();
+	if (length < 2 || raw[0] != '"' || raw[length - 1] != '"')
+	{
+		cout << "error: text must be inside double quotes" << endl;
+		return false;
+	}
+	text = "";
+	for (int i = 1; i < length - 1; ++i)
+	{
+		if (raw[i] == '\\' && i + 1 < length - 1 && raw[i + 1] == '"')
+		{
+			text += '"';
+			++i;
+		}
+		else if (raw[i] == '"')
+		{
+			cout << "error: text must be inside double quotes" << endl;//a quote in the middle that isnt escaped
+			return false;
+		}
+		else text += raw[i];
+	}
+	if ((int)text.size() > 200)
+	{
+		cout << "error: line text is longer than 200 characters" << endl;
+		return false;
+	}
+	return true;
+}
+
+//string -> positive int, false if its not a number
+bool toInt(const string& word, int& value)
+{
+	if (word == "" || word.size() > 9)
+	{
+		return false;
+	}
+	value = 0;
+	for (int i = 0; i < (int)word.size(); ++i)
+	{
+		if (word[i] < '0' || word[i] > '9')
+		{
+			return false;
+		}
+		value = value * 10 + (word[i] - '0');
+	}
+	return true;
+}
+
+bool isValidAuthor(const string& author)
+{
+	if (author.size() < 1 || author.size() > 16)
+	{
+		return false;
+	}
+	for (int i = 0; i < (int)author.size(); ++i)
+	{
+		char c = author[i];
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+//"1 op" / "2 ops"
+string plural(int n, const string& word)
+{
+	if (n == 1)
+	{
+		return to_string(n) + " " + word;
+	}
+	return to_string(n) + " " + word + "s";
+}
+
+//"InsertLine" from "insert" etc
+string opName(const string& type)
+{
+	if (type == "insert")
+	{
+		return "InsertLine";
+	}
+	if (type == "edit")
+	{
+		return "EditLine";
+	}
+	return "DeleteLine";
+}
+
+//open doc or NULL + error
+Node* needOpenDoc()
+{
+	Node* d = files.getOpenedDoc();
+	if (d == NULL)
+	{
+		cout << "error: no document is open" << endl;
+	}
+	return d;
+}
+
+//resolves a path that must be a document, prints the error otherwise
+Node* needDoc(const string& path)
+{
+	Node* d = files.resolvePath(path);
+	if (d == NULL)
+	{
+		cout << "error: " << path << " does not exist" << endl;
+		return NULL;
+	}
+	if (d->isFolder == true)
+	{
+		cout << "error: " << path << " is a folder, not a document" << endl;
+		return NULL;
+	}
+	return d;
+}
+
+bool hasStaged(Node* d)
+{
+	if (d->doc->getOperations().getCount() > 0)
+	{
+		cout << "error: " << d->name << " has staged changes; save or discard first" << endl;
+		return true;
+	}
+	return false;
+}
+
+//index + commit filter follow saved text, so feed them every op of the new commit
+void indexCommit(Node* d, Commit* com)
+{
+	for (int i = 0; i < com->ops.getCount(); ++i)
+	{
+		const LineOperation& op = com->ops.get(i);
+		update_index(op, d->fileId, searchIndex);
+		update_filter(com->filter, op);
+	}
+}
+
+//=================== commands ===================
+
+//as <author> add|insert|edit|delete ...
+void cmdAs(const string& line)
+{
+	int pos = 0;
+	nextWord(line, pos);//"as"
+	string author = nextWord(line, pos);
+	string verb = nextWord(line, pos);
+	if (author == "" || verb == "")
+	{
+		cout << "error: usage: as <author> add|insert|edit|delete ..." << endl;
+		return;
+	}
+	if (isValidAuthor(author) == false)
+	{
+		cout << "error: invalid author \"" << author << "\"" << endl;
+		return;
+	}
+	Node* d = needOpenDoc();
+	if (d == NULL)
+	{
+		return;
+	}
+	Document* doc = d->doc;
+	int lines = doc->getLineCount();
+	int n = 0;
+	string text;
+	bool ok = false;
+
+	if (verb == "add")
+	{
+		string raw = restOf(line, pos);
+		if (raw == "")
+		{
+			cout << "error: usage: as <author> add \"text\"" << endl;
+			return;
+		}
+		if (parseQuoted(raw, text) == false)
+		{
+			return;
+		}
+		if (lines >= 5000)
+		{
+			cout << "error: limit of 5000 lines per document reached" << endl;
+			return;
+		}
+		ok = doc->stageInsert(lines + 1, text, author);
+	}
+	else if (verb == "insert" || verb == "edit")
+	{
+		string number = nextWord(line, pos);
+		string raw = restOf(line, pos);
+		if (number == "" || raw == "" || toInt(number, n) == false)
+		{
+			cout << "error: usage: as <author> " << verb << " <n> \"text\"" << endl;
+			return;
+		}
+		if (parseQuoted(raw, text) == false)
+		{
+			return;
+		}
+		if (verb == "insert")
+		{
+			if (n < 1 || n > lines + 1)
+			{
+				cout << "error: cannot insert at line " << n << " (the document has " << lines
+					<< " lines; use 1 to " << lines + 1 << ")" << endl;
+				return;
+			}
+			if (lines >= 5000)
+			{
+				cout << "error: limit of 5000 lines per document reached" << endl;
+				return;
+			}
+			ok = doc->stageInsert(n, text, author);
+		}
+		else
+		{
+			if (n < 1 || n > lines)
+			{
+				cout << "error: line " << n << " does not exist (the document has " << lines << " lines)" << endl;
+				return;
+			}
+			ok = doc->stageEdit(n, text, author);
+		}
+	}
+	else if (verb == "delete")
+	{
+		string number = nextWord(line, pos);
+		if (number == "" || restOf(line, pos) != "" || toInt(number, n) == false)
+		{
+			cout << "error: usage: as <author> delete <n>" << endl;
+			return;
+		}
+		if (n < 1 || n > lines)
+		{
+			cout << "error: line " << n << " does not exist (the document has " << lines << " lines)" << endl;
+			return;
+		}
+		ok = doc->stageDelete(n);
+	}
+	else if (verb == "embed")
+	{
+		cout << "error: embed is not implemented yet" << endl;//5.9
+		return;
+	}
+	else
+	{
+		cout << "error: unknown command \"" << verb << "\"" << endl;
+		return;
+	}
+
+	if (ok == false)
+	{
+		cout << "error: " << verb << " failed" << endl;
+		return;
+	}
+	//the op we just made is the last one in the staging queue
+	const CircularQueue<LineOperation>& ops = doc->getOperations();
+	const LineOperation& op = ops.get(ops.getCount() - 1);
+	cout << "staged " << opName(op.type) << "(L" << op.lineId << ")" << endl;
+}
+
+void cmdShow()
+{
+	Node* d = needOpenDoc();
+	if (d == NULL)
+	{
+		return;
+	}
+	d->doc->print();
+	//links, backlinks, blocked come from 5.8 / 5.11, 0 for now
+	cout << d->name << " | head c" << d->head->id << " | " << d->doc->getLineCount() << " lines | staged "
+		<< d->doc->getOperations().getCount() << " | links out 0 | backlinks 0 | blocked 0" << endl;
+}
+
+void cmdSave()
+{
+	Node* d = needOpenDoc();
+	if (d == NULL)
+	{
+		return;
+	}
+	const CircularQueue<LineOperation>& staged = d->doc->getOperations();
+	int count = staged.getCount();
+	if (count == 0)
+	{
+		cout << "nothing to save" << endl;
+		return;
+	}
+	Commit* com = graph.save(d->head, staged, tick);//moves the head ref for us
+	if (com == NULL)
+	{
+		cout << "error: save failed" << endl;
+		return;
+	}
+	d->head = com;
+	indexCommit(d, com);
+	d->doc->clearOperations();
+	d->lastModified = tick;
+	cout << "saved c" << com->id << " (" << plural(count, "op") << ")" << endl;
+}
+
+void cmdView(const string& arg)
+{
+	Node* d = needOpenDoc();
+	if (d == NULL)
+	{
+		return;
+	}
+	int id = 0;
+	if (arg.size() < 2 || arg[0] != 'c' || toInt(arg.substr(1), id) == false)
+	{
+		cout << "error: usage: view <commit>" << endl;
+		return;
+	}
+	graph.view(d->head, id, d->name);
+}
+
+void cmdCommon(const string& first, const string& second)
+{
+	Node* a = needDoc(first);
+	if (a == NULL)
+	{
+		return;
+	}
+	Node* b = needDoc(second);
+	if (b == NULL)
+	{
+		return;
+	}
+	CommonResult res;
+	graph.findCommon(a->head, b->head, res);
+	if (res.ancestor == NULL)
+	{
+		cout << "error: " << a->name << " and " << b->name << " share no common ancestor" << endl;
+		return;
+	}
+	cout << "common ancestor: c" << res.ancestor->id << " (depth " << res.ancestor->depth << ")" << endl;
+	//one line per doc: "x is N commits ahead (c4, c5)"
+	for (int side = 0; side < 2; ++side)
+	{
+		Node* who = a;
+		DynamicArray<int>* ahead = &res.firstAhead;
+		if (side == 1)
+		{
+			who = b;
+			ahead = &res.secondAhead;
+		}
+		cout << who->name << " is " << plural(ahead->getCount(), "commit") << " ahead";
+		if (ahead->getCount() > 0)
+		{
+			cout << " (";
+			for (int i = 0; i < ahead->getCount(); ++i)
+			{
+				if (i > 0)
+				{
+					cout << ", ";
+				}
+				cout << "c" << (*ahead)[i];
+			}
+			cout << ")";
+		}
+		cout << endl;
+	}
+}
+
+void cmdFork(const string& srcName, const string& newName)
+{
+	Node* src = needDoc(srcName);
+	if (src == NULL || hasStaged(src))
+	{
+		return;
+	}
+	Node* node = files.forkFile(src, newName, tick);
+	if (node == NULL)
+	{
+		return;//createNode already printed why
+	}
+	node->doc = new Document();
+	if (copyDocumentLines(*src->doc, *node->doc) == false)
+	{
+		cout << "error: fork failed" << endl;
+		return;
+	}
+	node->head = src->head;//same head commit, shared DAG
+	graph.addHead(src->head);
+	copy_file_postings(searchIndex, src->fileId, node->fileId);
+	cout << "created " << node->name << " (F" << node->fileId << ") as a fork of "
+		<< src->name << " at c" << src->head->id << endl;
+}
+
+void cmdMerge(const string& inName, const string& targetName, istream& input)
+{
+	Node* target = files.resolvePath(targetName);
+	Commit* oldHead = NULL;
+	if (target != NULL)
+	{
+		oldHead = target->head;
+	}
+	merge(files, inName, targetName, graph, input, tick);
+	//head moved -> merge made a commit, index it
+	if (target != NULL && target->head != oldHead)
+	{
+		indexCommit(target, target->head);
+	}
+}
+
+void cmdSearch(const string& term)
+{
+	DynamicArray<Node*> docs;
+	files.liveDocs(docs);
+	DynamicArray<int> ids;
+	DynamicArray<string> names;
+	DynamicArray<Document*> texts;
+	DynamicArray<const BloomFilter*> filters;
+	for (int i = 0; i < docs.getCount(); ++i)
+	{
+		ids.push(docs[i]->fileId);
+		names.push(docs[i]->name);
+		texts.push(docs[i]->doc);
+		filters.push(&docs[i]->head->filter);
+	}
+	search(term, searchIndex, ids, names, texts, filters);
+}
+
+void cmdRm(const string& path)
+{
+	Node* temp = files.resolvePath(path);
+	if (temp != NULL && temp->isFolder == false && hasStaged(temp))
+	{
+		return;
+	}
+	files.rm(path);
+}
+
+void cmdEmptyBin()
+{
+	//free commits + postings before the nodes are deleted
+	DynamicArray<Node*> docs;
+	files.binDocs(docs);
+	for (int i = 0; i < docs.getCount(); ++i)
+	{
+		remove_file_postings(searchIndex, docs[i]->fileId);
+		graph.release(docs[i]->head);
+		docs[i]->head = NULL;
+	}
+	files.emptybin();
+}
+
+//on exit: drop every head so all commits cascade free
+void releaseAll()
+{
+	DynamicArray<Node*> docs;
+	files.liveDocs(docs);
+	files.binDocs(docs);
+	for (int i = 0; i < docs.getCount(); ++i)
+	{
+		graph.release(docs[i]->head);
+		docs[i]->head = NULL;
+	}
+}
+
+bool runStream(istream& in, bool echo);
+
+//runs one command line. returns false on exit
+bool execute(const string& line, istream& in)
+{
+	DynamicArray<string> w;
+	splitWords(line, w);
+	string cmd = w[0];
+	int argc = w.getCount() - 1;
+
+	if (cmd == "exit")
+	{
+		return false;
+	}
+	else if (cmd == "as")
+	{
+		cmdAs(line);
+	}
+	else if (cmd == "pwd")
+	{
+		if (argc != 0) cout << "error: usage: pwd" << endl;
+		else files.pwd();
+	}
+	else if (cmd == "cd")
+	{
+		if (argc != 1) cout << "error: usage: cd <path>" << endl;
+		else files.cd(w[1]);
+	}
+	else if (cmd == "ls")
+	{
+		if (argc > 2)
+		{
+			cout << "error: usage: ls [name|modified|size|ext] [asc|desc]" << endl;
+		}
+		else
+		{
+			string key = "name";
+			string order = "asc";
+			if (argc >= 1) key = w[1];
+			if (argc == 2) order = w[2];
+			files.ls(key, order);
+		}
+	}
+	else if (cmd == "mkdir")
+	{
+		if (argc != 1) cout << "error: usage: mkdir <name>" << endl;
+		else files.mkdir(w[1]);
+	}
+	else if (cmd == "new")
+	{
+		if (argc != 1) cout << "error: usage: new <name>" << endl;
+		else files.newFile(w[1], tick, graph);
+	}
+	else if (cmd == "open")
+	{
+		if (argc != 1) cout << "error: usage: open <name>" << endl;
+		else files.open(w[1]);
+	}
+	else if (cmd == "star")
+	{
+		if (argc != 1) cout << "error: usage: star <name>" << endl;
+		else files.star(w[1]);
+	}
+	else if (cmd == "unstar")
+	{
+		if (argc != 1) cout << "error: usage: unstar <name>" << endl;
+		else files.unstar(w[1]);
+	}
+	else if (cmd == "props")
+	{
+		if (argc != 1) cout << "error: usage: props <name>" << endl;
+		else files.props(w[1]);
+	}
+	else if (cmd == "rm")
+	{
+		if (argc != 1) cout << "error: usage: rm <name>" << endl;
+		else cmdRm(w[1]);
+	}
+	else if (cmd == "bin")
+	{
+		if (argc != 0) cout << "error: usage: bin" << endl;
+		else files.bin();
+	}
+	else if (cmd == "restore")
+	{
+		int n = 0;
+		if (argc != 1 || toInt(w[1], n) == false) cout << "error: usage: restore <n>" << endl;
+		else files.reStore(n);
+	}
+	else if (cmd == "emptybin")
+	{
+		if (argc != 0) cout << "error: usage: emptybin" << endl;
+		else cmdEmptyBin();
+	}
+	else if (cmd == "show")
+	{
+		if (argc != 0) cout << "error: usage: show" << endl;
+		else cmdShow();
+	}
+	else if (cmd == "authors")
+	{
+		if (argc != 0) cout << "error: usage: authors" << endl;
+		else
+		{
+			Node* d = needOpenDoc();
+			if (d != NULL) d->doc->authors();
+		}
+	}
+	else if (cmd == "save")
+	{
+		if (argc != 0) cout << "error: usage: save" << endl;
+		else cmdSave();
+	}
+	else if (cmd == "discard")
+	{
+		if (argc != 0) cout << "error: usage: discard" << endl;
+		else
+		{
+			Node* d = needOpenDoc();
+			if (d != NULL) d->doc->discard();
+		}
+	}
+	else if (cmd == "log")
+	{
+		if (argc != 0) cout << "error: usage: log" << endl;
+		else
+		{
+			Node* d = needOpenDoc();
+			if (d != NULL) graph.printLog(d->head);
+		}
+	}
+	else if (cmd == "view")
+	{
+		if (argc != 1) cout << "error: usage: view <commit>" << endl;
+		else cmdView(w[1]);
+	}
+	else if (cmd == "fork")
+	{
+		if (argc != 2) cout << "error: usage: fork <doc> <new-name>" << endl;
+		else cmdFork(w[1], w[2]);
+	}
+	else if (cmd == "common")
+	{
+		if (argc != 2) cout << "error: usage: common <doc1> <doc2>" << endl;
+		else cmdCommon(w[1], w[2]);
+	}
+	else if (cmd == "merge")
+	{
+		if (argc != 3 || w[2] != "into") cout << "error: usage: merge <incoming> into <current>" << endl;
+		else cmdMerge(w[1], w[3], in);
+	}
+	else if (cmd == "search")
+	{
+		if (argc != 1) cout << "error: usage: search <word> or search <prefix>*" << endl;
+		else cmdSearch(w[1]);
+	}
+	else if (cmd == "run")
+	{
+		if (argc != 1)
+		{
+			cout << "error: usage: run <file>" << endl;
+		}
+		else
+		{
+			ifstream file(w[1].c_str());
+			if (!file)
+			{
+				cout << "error: " << w[1] << " does not exist" << endl;
+			}
+			else if (runStream(file, true) == false)
+			{
+				return false;//exit inside the script
+			}
+		}
+	}
+	else if (cmd == "tac" || cmd == "backlinks" || cmd == "related" || cmd == "broken" || cmd == "orphans"
+		|| cmd == "similar" || cmd == "block" || cmd == "unblock" || cmd == "blocked" || cmd == "fptest"
+		|| cmd == "check" || cmd == "fuzz")
+	{
+		cout << "error: " << cmd << " is not implemented yet" << endl;//5.8 - 5.12
+	}
+	else
+	{
+		cout << "error: unknown command \"" << cmd << "\"" << endl;
+	}
+	return true;
+}
+
+//reads commands until the stream ends. echo = script mode (print the command after the prompt)
+//returns false if exit was typed
+bool runStream(istream& in, bool echo)
+{
+	string line;
+	while (true)
+	{
+		if (echo == false)
+		{
+			cout << files.breadcrumb() << " $ ";
+		}
+		if (!getline(in, line))
+		{
+			if (echo == false)
+			{
+				cout << endl;
+			}
+			return true;
+		}
+		if (line.size() > 0 && line[line.size() - 1] == '\r')
+		{
+			line.erase(line.size() - 1);//windows line endings
+		}
+		string trimmed = restOf(line, 0);
+		if (trimmed == "" || trimmed[0] == '#')
+		{
+			continue;//no echo, no tick
+		}
+		if (echo == true)
+		{
+			cout << files.breadcrumb() << " $ " << trimmed << endl;
+		}
+		++tick;
+		if (execute(trimmed, in) == false)
+		{
+			return false;
+		}
+	}
+}
+
+int main(int argc, char** argv)
+{
+	if (argc > 1)
+	{
+		//papertrail script.txt: run it then act like exit
+		ifstream file(argv[1]);
+		if (!file)
+		{
+			cout << "error: " << argv[1] << " does not exist" << endl;
+		}
+		else
+		{
+			runStream(file, true);
+		}
+	}
+	else
+	{
+		runStream(cin, false);
+	}
+	releaseAll();
+	return 0;
 }
 

@@ -35,6 +35,7 @@ struct Node
 		{
 			delete children[i];
 		}
+		delete doc;//folders have NULL here, deleting NULL is fine
 	}
 };
 class explorer
@@ -231,7 +232,50 @@ public:
 	{
 		createNode(name, true);
 	}
-	void newFile(const string& name, int tick)
+	//getters for main
+	Node* getOpenedDoc()
+	{
+		return openedDoc;
+	}
+	//every file under node (folders skipped)
+	void collectFiles(Node* node, DynamicArray<Node*>& out)
+	{
+		for (int i = 0; i < node->children.getCount(); ++i)
+		{
+			Node* temp = node->children[i];
+			if (temp->isFolder == true)
+			{
+				collectFiles(temp, out);
+			}
+			else out.push(temp);
+		}
+	}
+	void liveDocs(DynamicArray<Node*>& out)
+	{
+		collectFiles(root, out);
+	}
+	void binDocs(DynamicArray<Node*>& out)
+	{
+		collectFiles(recycleBin, out);
+	}
+	//fork: new file in the same folder as src, main fills doc and head
+	Node* forkFile(Node* src, const string& newName, int tick)
+	{
+		Node* saved = currFolder;
+		currFolder = src->parent;//createNode makes it in currFolder
+		Node* node = createNode(newName, false);
+		currFolder = saved;
+		if (node == NULL)
+		{
+			return NULL;
+		}
+		node->fileId = nextFileId;
+		++nextFileId;
+		node->lastModified = tick;
+		++docCount;
+		return node;
+	}
+	void newFile(const string& name, int tick, CommitGraph& graph)
 	{
 		Node* node = createNode(name, false);
 		if (node == NULL)
@@ -241,6 +285,8 @@ public:
 		node->fileId = nextFileId;
 		++nextFileId;
 		node->lastModified = tick;
+		node->doc = new Document();//empty text for the file
+		node->head = graph.createRoot(tick);//every new doc starts with a root commit
 		++docCount;
 		cout << "created " << name << " (F" << node->fileId << ")" << endl;
 	}
@@ -348,13 +394,27 @@ public:
 	}
 	int getLineCount(Node* file)
 	{
-		return 0;
+		if (file->doc == NULL)
+		{
+			return 0;
+		}
+		return file->doc->getLineCount();
 	}
 	int getSize(Node* file)
 	{
-		return 0;
+		//sum of line lengths + 1 newline per line
+		if (file->doc == NULL)
+		{
+			return 0;
+		}
+		int size = 0;
+		int lines = file->doc->getLineCount();
+		for (int i = 1; i <= lines; ++i)
+		{
+			size += (int)file->doc->getLine(i)->text.size() + 1;
+		}
+		return size;
 	}
-	//both need 5.3 done to do
 
 	void props(const string& path) //properties type shi of file.txt or .allat
 	{

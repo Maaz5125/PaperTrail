@@ -14,7 +14,7 @@ struct Commit
 	int depth;               
 	int refCount;            
 	CircularQueue<LineOperation> ops;   // oldest first, read with get(i), never popped
-	// TODO (5.7): Bloom filter of this commit
+	BloomFilter filter;                 // tokens of the doc as of this commit (5.7)
 
 	Commit(int commitId, Commit* first, Commit* second, int commitTick) : id(commitId), parent1(first), parent2(second), tick(commitTick)
 		{
@@ -63,6 +63,15 @@ private:
 				commit->depth = parent2->depth + 1;
 			}
 			parent2->refCount++;
+		}
+		//start from the parent's filter, a merge ORs in the second parent
+		if (parent1 != nullptr)
+		{
+			commit->filter = parent1->filter;
+		}
+		if (parent2 != nullptr)
+		{
+			commit->filter.merge_filter(parent2->filter);
 		}
 		return commit;
 	}
