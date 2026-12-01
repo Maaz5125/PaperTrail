@@ -84,7 +84,7 @@ CommitGraph graph;
 BPlusTree<> searchIndex;
 int tick = 0;//now(): +1 per command line
 
-//=================== small helpers ===================
+//helpers
 
 //reads the next space separated word from pos, moves pos past it
 string nextWord(const string& line, int& pos)
@@ -121,21 +121,6 @@ string restOf(const string& line, int pos)
 		return "";
 	}
 	return line.substr(start, end - start + 1);
-}
-
-//splits the whole line into words (for commands with no quoted text)
-void splitWords(const string& line, DynamicArray<string>& words)
-{
-	int pos = 0;
-	while (true)
-	{
-		string word = nextWord(line, pos);
-		if (word == "")
-		{
-			break;
-		}
-		words.push(word);
-	}
 }
 
 //"..." -> text, \" becomes a quote. prints the error itself
@@ -216,20 +201,6 @@ string plural(int n, const string& word)
 	return to_string(n) + " " + word + "s";
 }
 
-//"InsertLine" from "insert" etc
-string opName(const string& type)
-{
-	if (type == "insert")
-	{
-		return "InsertLine";
-	}
-	if (type == "edit")
-	{
-		return "EditLine";
-	}
-	return "DeleteLine";
-}
-
 //open doc or NULL + error
 Node* needOpenDoc()
 {
@@ -282,10 +253,8 @@ void indexCommit(Node* d, Commit* com)
 //=================== commands ===================
 
 //as <author> add|insert|edit|delete ...
-void cmdAs(const string& line)
+void cmdAs(const string& line, int pos)
 {
-	int pos = 0;
-	nextWord(line, pos);//"as"
 	string author = nextWord(line, pos);
 	string verb = nextWord(line, pos);
 	if (author == "" || verb == "")
@@ -400,7 +369,16 @@ void cmdAs(const string& line)
 	//the op we just made is the last one in the staging queue
 	const CircularQueue<LineOperation>& ops = doc->getOperations();
 	const LineOperation& op = ops.get(ops.getCount() - 1);
-	cout << "staged " << opName(op.type) << "(L" << op.lineId << ")" << endl;
+	string name = "DeleteLine";
+	if (op.type == "insert")
+	{
+		name = "InsertLine";
+	}
+	else if (op.type == "edit")
+	{
+		name = "EditLine";
+	}
+	cout << "staged " << name << "(L" << op.lineId << ")" << endl;
 }
 
 void cmdShow()
@@ -590,36 +568,33 @@ void cmdEmptyBin()
 	files.emptybin();
 }
 
-//on exit: drop every head so all commits cascade free
-void releaseAll()
-{
-	DynamicArray<Node*> docs;
-	files.liveDocs(docs);
-	files.binDocs(docs);
-	for (int i = 0; i < docs.getCount(); ++i)
-	{
-		graph.release(docs[i]->head);
-		docs[i]->head = NULL;
-	}
-}
-
 bool runStream(istream& in, bool echo);
 
 //runs one command line. returns false on exit
 bool execute(const string& line, istream& in)
 {
+	int pos = 0;
+	string cmd = nextWord(line, pos);
+	if (cmd == "as")
+	{
+		cmdAs(line, pos);
+		return true;
+	}
+
 	DynamicArray<string> w;
-	splitWords(line, w);
-	string cmd = w[0];
+	w.push(cmd);
+	string word = nextWord(line, pos);
+	while (word != "")
+	{
+		w.push(word);
+		word = nextWord(line, pos);
+	}
+
 	int argc = w.getCount() - 1;
 
 	if (cmd == "exit")
 	{
 		return false;
-	}
-	else if (cmd == "as")
-	{
-		cmdAs(line);
 	}
 	else if (cmd == "pwd")
 	{
@@ -778,7 +753,7 @@ bool execute(const string& line, istream& in)
 			}
 		}
 	}
-	else if (cmd == "tac" || cmd == "backlinks" || cmd == "related" || cmd == "broken" || cmd == "orphans"
+	else if (cmd == "backlinks" || cmd == "related" || cmd == "broken" || cmd == "orphans"
 		|| cmd == "similar" || cmd == "block" || cmd == "unblock" || cmd == "blocked" || cmd == "fptest"
 		|| cmd == "check" || cmd == "fuzz")
 	{
@@ -831,26 +806,59 @@ bool runStream(istream& in, bool echo)
 	}
 }
 
-int main(int argc, char** argv)
+//on exit: drop every head so all commits cascade free
+void releaseAll()
 {
-	if (argc > 1)
+	DynamicArray<Node*> docs;
+	files.liveDocs(docs);
+	files.binDocs(docs);
+	for (int i = 0; i < docs.getCount(); ++i)
 	{
-		//papertrail script.txt: run it then act like exit
-		ifstream file(argv[1]);
-		if (!file)
-		{
-			cout << "error: " << argv[1] << " does not exist" << endl;
-		}
-		else
-		{
-			runStream(file, true);
-		}
+		graph.release(docs[i]->head);
+		docs[i]->head = NULL;
 	}
-	else
+}
+
+int main()
+{
+	cout << "1. Read commands from the terminal\n";
+	cout << "2. Read commands from a file\n";
+	cout << "Choose 1 or 2: ";
+
+	int choice;
+	if (!(cin >> choice) || (choice != 1 && choice != 2))
+	{
+		cout << "error: choose 1 or 2\n";
+		return 0;
+	}
+	//ckear leftover
+
+	string leftover;
+	getline(cin, leftover);
+
+	if (choice == 1)
 	{
 		runStream(cin, false);
 	}
+	else
+	{
+		cout << "Enter the script filename: ";
+
+		string fileName;
+		if (getline(cin, fileName))
+		{
+			ifstream file(fileName);
+			if (file)
+			{
+				runStream(file, true);
+			}
+			else
+			{
+				cout << "error: " << fileName << " does not exist\n";
+			}
+		}
+	}
+
 	releaseAll();
 	return 0;
 }
-
