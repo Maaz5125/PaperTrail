@@ -148,6 +148,7 @@
     <ClInclude Include="DataStructures.h" />
     <ClInclude Include="Document.h" />
     <ClInclude Include="Header1.h" />
+    <ClInclude Include="SihMihLarihTih.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

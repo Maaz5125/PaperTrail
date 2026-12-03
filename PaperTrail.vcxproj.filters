@@ -35,5 +35,11 @@
     <ClInclude Include="Commit(5,5).h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="fivepointsixMERGE.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SihMihLarihTih.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

@@ -76,7 +76,12 @@ remove_file_postings(tree, id)  -> emptybin
 #include "5.7.h"
 //never include FivePointFive.h, it defines Commit a 2nd time
 
+
+
 using namespace std;
+
+#include <cmath>
+#include "SihMihLarihTih.h"
 
 //everything shared by all commands
 explorer files;
@@ -570,6 +575,155 @@ void cmdEmptyBin()
 
 bool runStream(istream& in, bool echo);
 
+void cmdSimilar(int k, int percent)
+{
+	//collect live documents outside the recycle bin
+	DynamicArray<Node*> documents;
+	files.liveDocs(documents);
+	int document_count = documents.getCount();
+
+	//bubble sort by file id from smallest to largest
+	for (int pass = 0; pass < document_count - 1; pass++)
+	{
+		for (int i = 0; i < document_count - 1 - pass; i++)
+		{
+			if (documents[i]->fileId > documents[i + 1]->fileId)
+			{
+				Node* temp = documents[i];
+				documents[i] = documents[i + 1];
+				documents[i + 1] = temp;
+			}
+		}
+	}
+
+	//each index refers to the same document in all three arrays
+	//the explorer allows up to 50 documents
+	DynamicArray<string> shingles[50];
+	DynamicArray<bool> bloom_filters[50];
+	HashMap<string, bool> shingle_sets[50];
+
+	//prepare each document once from its current working text
+	for (int i = 0; i < document_count; i++)
+	{
+		buildShingles(*documents[i]->doc, shingles[i], shingle_sets[i]);
+
+		if (shingles[i].empty())
+		{
+			continue;
+		}
+
+		buildShingleBloom(shingles[i], bloom_filters[i]);
+	}
+
+	BoundedMinHeap<string> top_pairs(k);
+	double threshold = percent / 100.0;
+
+	//visit each pair once in file id order
+	for (int i = 0; i < document_count; i++)
+	{
+		if (shingles[i].empty())
+		{
+			continue;
+		}
+
+		for (int j = i + 1; j < document_count; j++)
+		{
+			if (shingles[j].empty())
+			{
+				continue;
+			}
+
+			double bloom_score;
+			double exact_score;
+
+			similarityScore(shingles[i], bloom_filters[i], shingle_sets[i],
+				shingles[j], bloom_filters[j], shingle_sets[j], bloom_score, exact_score);
+
+			//use the unrounded bloom score for the threshold
+			if (bloom_score < threshold)
+			{
+				continue;
+			}
+
+			//round the percentages for display
+			int bloom_percent = int(std::floor(bloom_score * 100.0 + 0.5 + 1e-12));
+			int exact_percent = int(std::floor(exact_score * 100.0 + 0.5 + 1e-12));
+
+			string row = documents[i]->name + " " + documents[j]->name + " " + to_string(bloom_percent) + "% " + to_string(exact_percent) + "%";
+
+			//check existing commit history for a shared ancestor
+			CommonResult common;
+			graph.findCommon(documents[i]->head, documents[j]->head, common);
+
+			if (common.ancestor != nullptr)
+			{
+				row = row +  " fork-related (LCA c" + to_string(common.ancestor->id) + ")";
+			}
+
+			//rank pairs by their unrounded bloom score
+			top_pairs.push(row, bloom_score);
+		}
+	}
+
+	if (top_pairs.empty())
+	{
+		cout << "no pairs at or above " << percent << "%" << endl;
+		return;
+	}
+
+	//the heap pops the lowest score first so print the rows backward
+	DynamicArray<string> rows;
+	string row;
+	double score;
+
+	while (top_pairs.pop(row, score))
+	{
+		rows.push(row);
+	}
+
+	cout << "rank A B bloom exact note" << endl;
+
+	for (int i = rows.getCount() - 1; i >= 0; i--)
+	{
+		int rank = rows.getCount() - i;
+		cout << rank << " " << rows[i] << endl;
+	}
+}
+
+void cmdFpTestBloom(int bit_count, int hash_count, int word_count)
+{
+	DynamicArray<bool> bloom_filter;
+	for (int i = 0; i < bit_count; i++)
+	{
+		bloom_filter.push(false);
+	}
+
+	//insert the words starting with w
+	for (int i = 0; i < word_count; i++)
+	{
+		addBloomWord(bloom_filter, "w" + to_string(i), hash_count);
+	}
+
+	const int query_count = 10000;
+	int false_positives = 0;
+	//every hit is a false positive because no x words were inserted
+	for (int i = 0; i < query_count; i++)
+	{
+		if (shingleMightContain(bloom_filter, "x" + to_string(i), hash_count))
+		{
+			false_positives++;
+		}
+	}
+
+	double load = double(hash_count) * word_count / bit_count;
+	double formula_percent = 100.0 * std::pow(1.0 - std::exp(-load), hash_count);
+	double measured_percent = 100.0 * false_positives / query_count;
+
+	cout << "fptest bloom m=" << bit_count << " k=" << hash_count << " n=" << word_count << endl;
+	cout << "formula: " << formula_percent << "% (1 - e^(-kn/m))^k" << endl;
+	cout << "measured: " << measured_percent << "% (" << false_positives << " of " << query_count << " queries answered \"probably present\")" << endl;
+}
+
 //runs one command line. returns false on exit
 bool execute(const string& line, istream& in)
 {
@@ -734,6 +888,34 @@ bool execute(const string& line, istream& in)
 		if (argc != 1) cout << "error: usage: search <word> or search <prefix>*" << endl;
 		else cmdSearch(w[1]);
 	}
+	else if (cmd == "similar")
+	{
+		int k = 0;
+		int percent = 80;
+		if (argc < 1 || argc > 2 || !toInt(w[1], k) || k < 1 ||
+			(argc == 2 && (!toInt(w[2], percent) || percent > 100)))
+		{
+			cout << "error: usage: similar <k> [percent]" << endl;
+		}
+		else
+		{
+			cmdSimilar(k, percent);
+		}
+	}
+	else if (cmd == "fptest")
+	{
+		int bit_count = 0;
+		int hash_count = 0;
+		int word_count = 0;
+		if (argc != 4 || w[1] != "bloom" || !toInt(w[2], bit_count) || bit_count == 0 || !toInt(w[3], hash_count) || hash_count == 0 || !toInt(w[4], word_count))
+		{
+			cout << "error: usage: fptest bloom <m> <k> <n>" << endl;
+		}
+		else
+		{
+			cmdFpTestBloom(bit_count, hash_count, word_count);
+		}
+	}
 	else if (cmd == "run")
 	{
 		if (argc != 1)
@@ -754,7 +936,7 @@ bool execute(const string& line, istream& in)
 		}
 	}
 	else if (cmd == "backlinks" || cmd == "related" || cmd == "broken" || cmd == "orphans"
-		|| cmd == "similar" || cmd == "block" || cmd == "unblock" || cmd == "blocked" || cmd == "fptest"
+		|| cmd == "block" || cmd == "unblock" || cmd == "blocked"
 		|| cmd == "check" || cmd == "fuzz")
 	{
 		cout << "error: " << cmd << " is not implemented yet" << endl;//5.8 - 5.12
