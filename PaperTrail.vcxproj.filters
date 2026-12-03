@@ -41,5 +41,8 @@
     <ClInclude Include="SihMihLarihTih.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="fivePointEIGHT.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

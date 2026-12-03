@@ -254,6 +254,23 @@ public:
 	{
 		collectFiles(root, out);
 	}
+	Node* findFile(int id)
+	{
+		DynamicArray<Node*> all;
+		liveDocs(all);
+		for (int i = 0; i < all.getCount(); ++i)
+		{
+			if (all[i]->fileId == id)
+			{
+				return all[i];
+			}
+		}
+		return NULL;
+	}
+	Node* getCurrFolder()
+	{
+		return currFolder;
+	}
 	void binDocs(DynamicArray<Node*>& out)
 	{
 		collectFiles(recycleBin, out);
