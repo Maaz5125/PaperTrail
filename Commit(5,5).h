@@ -149,19 +149,34 @@ private:
 			return;
 		}
 
-		cout << "c" << commit->id << "  tick " << commit->tick << "  depth " << commit->depth
-			<< "  ops " << commit->ops.getCount();
+		cout << "c" << commit->id << " t=" << commit->tick << " depth " << commit->depth;
+
+		if (commit->parent1 == nullptr)
+		{
+			cout << " root" << endl;
+			return;
+		}
+
+		cout << " ops " << commit->ops.getCount();
 
 		if (commit->parent2 != nullptr)
 		{
-			cout << "  merged c" << commit->parent2->id;
+			cout << " merges c" << commit->parent2->id;
 		}
 
 		DynamicArray<string> authors;
 		collectAuthors(commit, authors);
-		for (int i = 0; i < authors.getCount(); i++)
+		for (int i = 0; i < authors.getCount(); ++i)
 		{
-			cout << (i == 0 ? "  authors: " : ", ") << authors[i];
+			if (i == 0)
+			{
+				cout << " authors ";
+			}
+			else
+			{
+				cout << ", ";
+			}
+			cout << authors[i];
 		}
 		cout << endl;
 	}
@@ -344,7 +359,7 @@ public:
 		Stack<Commit*> chain;
 		if (!buildChain(head, targetId, chain))
 		{
-			cout << "error : C" << targetId << " is not in the first-parent history of " << docName << endl;
+			cout << "error: c" << targetId << " is not in the first-parent history of " << docName << endl;
 			return false;
 		}
 		Document temp;
@@ -362,7 +377,15 @@ public:
 		} 
 
 		int lineCount = temp.getLineCount();
-		cout << "view c" << targetId << " (read-only, " << lineCount <<  " line(s) )\n";
+		cout << "view c" << targetId << " (read-only, " << lineCount;
+		if (lineCount == 1)
+		{
+			cout << " line)" << endl;
+		}
+		else
+		{
+			cout << " lines)" << endl;
+		}
 		temp.print();
 		return true;
 	}

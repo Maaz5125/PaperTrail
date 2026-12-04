@@ -505,7 +505,8 @@ public:
 			return;
 		}
 		print(node->left);
-		cout << tree.rank(node) << "  [" << node->author << "] " << node->text << endl;
+
+		cout << tree.rank(node) << " [" << node->author << "] " << node->text << endl;
 		print(node->right);
 	}
 
@@ -766,7 +767,7 @@ public:
 			operations.pop(dummyval);
 		}
 
-		cout << "discarded " << size << " stage ops" << endl;
+		cout << "discarded " << size << (size == 1 ? " staged op" : " staged ops") << endl;
 		return true;
 	}
 };

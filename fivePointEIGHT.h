@@ -403,7 +403,7 @@ void related(docGraph& graph, explorer& exp, int h)
 			Node* temp = exp.findFile(item.fileId);
 			if (temp != NULL)
 			{
-				cout << item.dist << "  " << displayName(exp, temp) << endl;
+				cout << item.dist << " " << displayName(exp, temp) << endl;
 			}
 		}
 		if (item.dist == h)

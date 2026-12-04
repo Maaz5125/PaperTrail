@@ -312,7 +312,7 @@ public:
 	{
 		if (path == ".." && currFolder == root)
 		{
-			cout << "error: already at root" << endl;
+			cout << "error: already at the root" << endl;
 			return;
 		}
 		Node* trgt = resolvePath(path);

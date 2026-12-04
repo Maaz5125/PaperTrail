@@ -780,8 +780,8 @@ void cmdFpTestBloom(int bit_count, int hash_count, int word_count)
 	double measured_percent = 100.0 * false_positives / query_count;
 
 	cout << "fptest bloom m=" << bit_count << " k=" << hash_count << " n=" << word_count << endl;
-	cout << "formula: " << formula_percent << "% (1 - e^(-kn/m))^k" << endl;
-	cout << "measured: " << measured_percent << "% (" << false_positives << " of " << query_count << " queries answered \"probably present\")" << endl;
+	cout << "formula : " << formula_percent << "% (1 - e^(-kn/m))^k" << endl;
+	cout << "measured : " << measured_percent << "% (" << false_positives << " of " << query_count << " queries answered \"probably present\")" << endl;
 }
 
 //runs one command line. returns false on exit
