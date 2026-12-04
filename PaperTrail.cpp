@@ -74,6 +74,7 @@ remove_file_postings(tree, id)  -> emptybin
 #include "fivePointTwo.h"
 #include "fivepointsixMERGE.h"
 #include "5.7.h"
+#include "fivePointEIGHT.h"
 //never include FivePointFive.h, it defines Commit a 2nd time
 
 
@@ -87,6 +88,7 @@ using namespace std;
 explorer files;
 CommitGraph graph;
 BPlusTree<> searchIndex;
+docGraph links;
 int tick = 0;//now(): +1 per command line
 
 //helpers
@@ -394,9 +396,12 @@ void cmdShow()
 		return;
 	}
 	d->doc->print();
-	//links, backlinks, blocked come from 5.8 / 5.11, 0 for now
+	linkVertex* vertex = links.getVertex(d->fileId);
+	int outgoing = vertex == NULL ? 0 : vertex->out.getCount();
+	int incoming = vertex == NULL ? 0 : vertex->in.getCount();
 	cout << d->name << " | head c" << d->head->id << " | " << d->doc->getLineCount() << " lines | staged "
-		<< d->doc->getOperations().getCount() << " | links out 0 | backlinks 0 | blocked 0" << endl;
+		<< d->doc->getOperations().getCount() << " | links out " << outgoing
+		<< " | backlinks " << incoming << " | blocked 0" << endl;
 }
 
 void cmdSave()
@@ -421,6 +426,7 @@ void cmdSave()
 	}
 	d->head = com;
 	indexCommit(d, com);
+	applySavedOps(links, files, d, com->ops);
 	d->doc->clearOperations();
 	d->lastModified = tick;
 	cout << "saved c" << com->id << " (" << plural(count, "op") << ")" << endl;
@@ -511,6 +517,7 @@ void cmdFork(const string& srcName, const string& newName)
 	node->head = src->head;//same head commit, shared DAG
 	graph.addHead(src->head);
 	copy_file_postings(searchIndex, src->fileId, node->fileId);
+	documentAppeared(links, files, node);
 	cout << "created " << node->name << " (F" << node->fileId << ") as a fork of "
 		<< src->name << " at c" << src->head->id << endl;
 }
@@ -524,10 +531,11 @@ void cmdMerge(const string& inName, const string& targetName, istream& input)
 		oldHead = target->head;
 	}
 	merge(files, inName, targetName, graph, input, tick);
-	//head moved -> merge made a commit, index it
+	//update search and links if the merge made a commit
 	if (target != NULL && target->head != oldHead)
 	{
 		indexCommit(target, target->head);
+		applySavedOps(links, files, target, target->head->ops);
 	}
 }
 
@@ -551,12 +559,64 @@ void cmdSearch(const string& term)
 
 void cmdRm(const string& path)
 {
-	Node* temp = files.resolvePath(path);
-	if (temp != NULL && temp->isFolder == false && hasStaged(temp))
+	Node* item = files.resolvePath(path);
+	if (item == NULL || item->parent == NULL)
+	{
+		files.rm(path);
+		return;
+	}
+
+	DynamicArray<Node*> docs;
+	if (item->isFolder)
+	{
+		files.collectFiles(item, docs);
+	}
+	else
+	{
+		docs.push(item);
+	}
+
+	//check every document before moving anything
+	for (int i = 0; i < docs.getCount(); ++i)
+	{
+		if (hasStaged(docs[i]))
+		{
+			return;
+		}
+	}
+
+	//remove links while the old paths still exist
+	for (int i = 0; i < docs.getCount(); ++i)
+	{
+		documentRemoved(links, files, docs[i]);
+	}
+	files.rm(path);
+}
+
+void cmdRestore(int number)
+{
+	Node* item = files.reStore(number);
+	if (item == NULL)
 	{
 		return;
 	}
-	files.rm(path);
+	if (!item->isFolder)
+	{
+		documentAppeared(links, files, item);
+		return;
+	}
+
+	DynamicArray<Node*> docs;
+	files.collectFiles(item, docs);
+	//add all vertices first so links inside the folder can resolve
+	for (int i = 0; i < docs.getCount(); ++i)
+	{
+		links.addVertex(docs[i]->fileId);
+	}
+	for (int i = 0; i < docs.getCount(); ++i)
+	{
+		documentAppeared(links, files, docs[i]);
+	}
 }
 
 void cmdEmptyBin()
@@ -783,7 +843,14 @@ bool execute(const string& line, istream& in)
 	else if (cmd == "new")
 	{
 		if (argc != 1) cout << "error: usage: new <name>" << endl;
-		else files.newFile(w[1], tick, graph);
+		else
+		{
+			Node* created = files.newFile(w[1], tick, graph);
+			if (created != NULL)
+			{
+				documentAppeared(links, files, created);
+			}
+		}
 	}
 	else if (cmd == "open")
 	{
@@ -819,7 +886,7 @@ bool execute(const string& line, istream& in)
 	{
 		int n = 0;
 		if (argc != 1 || toInt(w[1], n) == false) cout << "error: usage: restore <n>" << endl;
-		else files.reStore(n);
+		else cmdRestore(n);
 	}
 	else if (cmd == "emptybin")
 	{
@@ -935,11 +1002,31 @@ bool execute(const string& line, istream& in)
 			}
 		}
 	}
-	else if (cmd == "backlinks" || cmd == "related" || cmd == "broken" || cmd == "orphans"
-		|| cmd == "block" || cmd == "unblock" || cmd == "blocked"
+	else if (cmd == "backlinks")
+	{
+		if (argc != 0) cout << "error: usage: backlinks" << endl;
+		else backlinks(links, files);
+	}
+	else if (cmd == "related")
+	{
+		int hops = 0;
+		if (argc != 1 || !toInt(w[1], hops)) cout << "error: usage: related <h>" << endl;
+		else related(links, files, hops);
+	}
+	else if (cmd == "broken")
+	{
+		if (argc != 0) cout << "error: usage: broken" << endl;
+		else broken(links, files, "link");
+	}
+	else if (cmd == "orphans")
+	{
+		if (argc != 0) cout << "error: usage: orphans" << endl;
+		else orphans(links, files);
+	}
+	else if (cmd == "block" || cmd == "unblock" || cmd == "blocked"
 		|| cmd == "check" || cmd == "fuzz")
 	{
-		cout << "error: " << cmd << " is not implemented yet" << endl;//5.8 - 5.12
+		cout << "error: " << cmd << " is not implemented yet" << endl;
 	}
 	else
 	{

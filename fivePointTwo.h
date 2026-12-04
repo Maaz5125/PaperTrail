@@ -292,12 +292,12 @@ public:
 		++docCount;
 		return node;
 	}
-	void newFile(const string& name, int tick, CommitGraph& graph)
+	Node* newFile(const string& name, int tick, CommitGraph& graph)
 	{
 		Node* node = createNode(name, false);
 		if (node == NULL)
 		{
-			return;
+			return NULL;
 		}
 		node->fileId = nextFileId;
 		++nextFileId;
@@ -306,6 +306,7 @@ public:
 		node->head = graph.createRoot(tick);//every new doc starts with a root commit
 		++docCount;
 		cout << "created " << name << " (F" << node->fileId << ")" << endl;
+		return node;
 	}
 	void cd(const string& path)
 	{
@@ -833,7 +834,7 @@ public:
 		return base + "_restored" + ext;
 	}
 
-	void reStore(int n)
+	Node* reStore(int n)
 	{
 		Node* temp = NULL;
 		int index = -1;
@@ -849,7 +850,7 @@ public:
 		if (temp == NULL)
 		{
 			cout << "error: the bin has no item " << n << endl;
-			return;
+			return NULL;
 		}
 		Node* target = root;
 		bool available = false;
@@ -890,6 +891,7 @@ public:
 		}
 		cout << endl;
 		temp->folderPath = "";
+		return temp;
 	}
 
 	void emptybin()
