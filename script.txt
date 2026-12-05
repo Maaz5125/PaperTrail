@@ -1,0 +1,146 @@
+#start with an empty PaperTrail session
+#folder navigation document creation and file listing
+pwd
+cd ..
+mkdir work
+cd work
+pwd
+mkdir refs
+new notes.txt
+new todo.md
+new notes.txt
+cd notes.txt
+open refs
+cd refs
+new guide.txt
+open guide.txt
+as carol add "Graph search guide."
+save
+cd ..
+
+#line edits authors staged changes and saved search
+open /work/notes.txt
+as alice add "Alpha beta gamma delta."
+as bob insert 1 "Read [[/work/refs/guide.txt]]."
+as alice edit 2 "Alpha beta gamma delta epsilon."
+show
+authors
+search alpha
+save
+search ALPHA
+search gra*
+log
+view c5
+view c99
+as alice delete 1
+as bob edit 1 "Temporary change."
+show
+discard
+show
+discard
+save
+
+#starred files properties and sorting
+star notes.txt
+ls
+ls size desc
+ls modified desc
+ls ext asc
+props notes.txt
+unstar notes.txt
+ls name desc
+
+#links embeds and missing targets
+open todo.md
+as bob add "Task checklist."
+as bob embed /work/refs/guide.txt
+save
+open notes.txt
+as alice add "See [[missing.txt]]."
+as alice embed todo.md
+save
+show
+related 2
+orphans
+open /work/refs/guide.txt
+backlinks
+cd ..
+broken
+new missing.txt
+broken
+rm todo.md
+bin
+broken
+restore 1
+broken
+open notes.txt
+show
+
+#two sibling forks and a clean merge
+fork notes.txt left.txt
+fork notes.txt right.txt
+common left.txt right.txt
+open right.txt
+as bob add "Right branch added this."
+save
+open left.txt
+as alice add "Left branch added this."
+save
+merge right.txt into left.txt
+show
+log
+common left.txt right.txt
+search right
+similar 3 60
+
+#merge conflicts and all three answers
+open right.txt
+as bob edit 2 "Incoming alpha update."
+as bob edit 1 "Incoming intro."
+save
+open left.txt
+as alice edit 2 "Target alpha update."
+as alice edit 1 "Target intro."
+save
+merge right.txt into left.txt
+abort
+merge right.txt into left.txt
+take
+keep
+show
+
+#embed cycle rejection during staging saving and merging
+open todo.md
+as bob embed todo.md
+as bob embed notes.txt
+as bob add "{{embed:notes.txt}}"
+show
+save
+discard
+fork todo.md tasks-branch.txt
+open tasks-branch.txt
+as bob embed notes.txt
+save
+merge tasks-branch.txt into todo.md
+open todo.md
+show
+
+#folder removal restoration and permanent deletion
+rm refs
+bin
+broken
+restore 2
+broken
+rm missing.txt
+bin
+emptybin
+bin
+broken
+
+#Bloom filter experiments and usage errors
+fptest bloom 400 5 80
+fptest bloom 800 5 80
+fptest bloom 1600 5 80
+search *
+run
+exit

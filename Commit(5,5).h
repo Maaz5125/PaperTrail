@@ -352,17 +352,14 @@ public:
 		}
 	}
 
-	// view: rebuilds the text at targetId in an empty document and prints it.
-	// Prints the first-parent history error and returns false if not found.
-	bool view(Commit* head, int targetId, const string& docName) const
+	//rebuilds saved text in an empty document
+	bool rebuildDocument(Commit* head, int targetId, Document& doc) const
 	{
 		Stack<Commit*> chain;
 		if (!buildChain(head, targetId, chain))
 		{
-			cout << "error: c" << targetId << " is not in the first-parent history of " << docName << endl;
 			return false;
 		}
-		Document temp;
 		while (!chain.isEmpty())
 		{
 			Commit* current = nullptr;
@@ -371,11 +368,21 @@ public:
 			if (current == nullptr) continue;
 			for (int i = 0; i < current->ops.getCount(); i++)
 			{
-				applyOp(temp , current-> ops.get(i));   //if pop(), destroys commit history somehow
-				//curremt points straight to real commit in commit graph, so if called pop, removes that action from queue permanently
+				applyOp(doc, current->ops.get(i));//read the saved operation without removing it
 			}
-		} 
+		}
+		return true;
+	}
 
+	//prints the saved text at the requested commit
+	bool view(Commit* head, int targetId, const string& docName) const
+	{
+		Document temp;
+		if (!rebuildDocument(head, targetId, temp))
+		{
+			cout << "error: c" << targetId << " is not in the first-parent history of " << docName << endl;
+			return false;
+		}
 		int lineCount = temp.getLineCount();
 		cout << "view c" << targetId << " (read-only, " << lineCount;
 		if (lineCount == 1)

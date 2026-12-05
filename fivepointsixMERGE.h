@@ -5,6 +5,7 @@
 #include "fivePointTwo.h"
 //#include "FivePointFive.h"
 #include "Commit(5,5).h"
+#include "fivePointNine.h"
 using namespace std;
 //here we go
 struct mergeState
@@ -336,7 +337,8 @@ bool replayEdit(mergeState& st, const LineOperation& op)
 	return resolveConflict(st, op, "edit vs delete");   //target deleted what incoming edits
 }
 
-void merge(explorer& exp, const string& inName, const string& trgtName, CommitGraph& graph, istream& input, int tick)
+void merge(explorer& exp, const string& inName, const string& trgtName,
+	CommitGraph& graph, EmbedGraph& embeds, istream& input, int tick)
 {
 	Node* inc = exp.resolvePath(inName);
 	Node* target = exp.resolvePath(trgtName);
@@ -404,9 +406,17 @@ void merge(explorer& exp, const string& inName, const string& trgtName, CommitGr
 		cout << "error: merge would exceed 5000 lines; nothing changed" << endl;
 		return;
 	}
+	DynamicArray<EmbedChange> changes;
+	if (!checkMergeEmbeds(exp, embeds, target, st.applied, changes))
+	{
+		delete working;
+		return;
+	}
+
 	Commit* com = graph.mergeCommit(target->head, inc->head, st.applied, tick);
 	if (com == NULL)
 	{
+		rollbackEmbeds(embeds, changes);
 		delete working;
 		cout << "error: merge failed" << endl;
 		return;

@@ -217,7 +217,7 @@ bool copyEdges(int srcId, int newId)
 }
 
 //removes a vertex and keeps its incoming embeds unresolved
-void removeVertex(int fileId, const string& targetName)
+void removeVertex(int fileId)
 {
 	GraphVertex* v = getVertex(fileId);
 	if (v == nullptr){
@@ -235,18 +235,14 @@ void removeVertex(int fileId, const string& targetName)
 		}
 	}
 
-	//keeps embeds to this document as unresolved
+	//removes this document from the outgoing lists of its sources
 	for (int i = 0; i < v->incoming.getCount(); i++){
 		int embedderId = v->incoming[i].otherFileId;
-		int refCount = v->incoming[i].count;
 		GraphVertex* embedder = getVertex(embedderId);
 		if (embedder != nullptr){
 			int outIdx = findEdge(embedder->outgoing, fileId);
 			if (outIdx != -1){
 				embedder->outgoing.removeAT(outIdx);
-			}
-			for (int c = 0; c < refCount; c++){
-				addUnresolved(embedderId, targetName);
 			}
 		}
 	}
@@ -616,13 +612,13 @@ void printRejected(explorer& files, const string& what, const DynamicArray<int>&
 }
 
 //checks staged embeds before saving
-bool checkSaveEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const CircularQueue<LineOperation>& ops){
+bool checkSaveEmbeds(explorer& files, EmbedGraph& graph, Node* doc,
+	const CircularQueue<LineOperation>& ops, DynamicArray<EmbedChange>& changes){
 	if (doc == nullptr){
 		return false;
 	}
 	graph.addVertex(doc->fileId);//makes sure the source has a vertex
 
-	DynamicArray<EmbedChange> changes;
 	DynamicArray<int> cyclePath;
 	for (int i = 0; i < ops.getCount(); i++){
 		if (!applyEmbedOp(files, graph, doc, ops.get(i), changes, cyclePath)){
@@ -635,13 +631,13 @@ bool checkSaveEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const Circul
 }
 
 //checks the embeds added or removed by a merge
-bool checkMergeEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const DynamicArray<LineOperation>& applied){
+bool checkMergeEmbeds(explorer& files, EmbedGraph& graph, Node* doc,
+	const DynamicArray<LineOperation>& applied, DynamicArray<EmbedChange>& changes){
 	if (doc == nullptr){
 		return false;
 	}
 	graph.addVertex(doc->fileId);
 
-	DynamicArray<EmbedChange> changes;
 	DynamicArray<int> cyclePath;
 	for (int i = 0; i < applied.getCount(); i++){
 		if (!applyEmbedOp(files, graph, doc, applied[i], changes, cyclePath)){
@@ -654,6 +650,51 @@ bool checkMergeEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const Dynam
 }
 
 //keeping the graph up to date
+
+//keeps incoming embeds under the names they were saved with
+void removeEmbedDocument(explorer& files, EmbedGraph& graph, const CommitGraph& history, Node* doc)
+{
+	GraphVertex* vertex = graph.getVertex(doc->fileId);
+	if (vertex == nullptr)
+	{
+		return;
+	}
+
+	for (int i = 0; i < vertex->incoming.getCount(); ++i)
+	{
+		Node* source = findDocNode(files, vertex->incoming[i].otherFileId);
+		if (source == nullptr)
+		{
+			continue;
+		}
+
+		Document saved;
+		Document* text = source->doc;
+		if (!text->getOperations().empty())
+		{
+			//use the saved text if the source has staged edits
+			if (!history.rebuildDocument(source->head, source->head->id, saved))
+			{
+				continue;
+			}
+			text = &saved;
+		}
+
+		for (int line = 1; line <= text->getLineCount(); ++line)
+		{
+			DynamicArray<string> names;
+			extractEmbeds(text->getLine(line)->text, names);
+			for (int j = 0; j < names.getCount(); ++j)
+			{
+				if (resolveEmbed(files, source, names[j]) == doc)
+				{
+					graph.addUnresolved(source->fileId, names[j]);
+				}
+			}
+		}
+	}
+	graph.removeVertex(doc->fileId);
+}
 
 //resolves missing targets when documents appear
 void resolvePending(explorer& files, EmbedGraph& graph){
@@ -675,6 +716,12 @@ void resolvePending(explorer& files, EmbedGraph& graph){
 				continue;//target is still missing
 			}
 			graph.addVertex(target->fileId);
+			//leave the embed unresolved if it would make a cycle
+			DynamicArray<int> cyclePath;
+			if (wouldCreateCycle(graph, sourceId, target->fileId, cyclePath))
+			{
+				continue;
+			}
 			for (int c = 0; c < refCount; c++){
 				graph.removeUnresolved(sourceId, name);
 				graph.addEdge(sourceId, target->fileId);
@@ -695,7 +742,8 @@ void rescanDocument(explorer& files, EmbedGraph& graph, Node* doc){
 		extractEmbeds(doc->doc->getLine(i)->text, names);
 		for (int j = 0; j < names.getCount(); j++){
 			Node* target = resolveEmbed(files, doc, names[j]);
-			if (target != nullptr){
+			DynamicArray<int> cyclePath;
+			if (target != nullptr && !wouldCreateCycle(graph, doc->fileId, target->fileId, cyclePath)){
 				graph.addVertex(target->fileId);
 				graph.addEdge(doc->fileId, target->fileId);
 			}

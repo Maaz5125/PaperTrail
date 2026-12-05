@@ -31,9 +31,9 @@ insertLine/deleteLine/editLine  -> raw ops by LineID (used by merge/view)
 global: lineCounter             -> last LineID handed out
 
 ---- Commit(5,5).h (5.5): ONE CommitGraph for the whole program -----
-createRoot(tick)                -> root commit for a new document
-save(head, doc->getOperations(), tick) -> new commit (you move node->head)
-mergeCommit(tgtHead, incHead, applied, tick) -> used inside merge()
+createRoot(no_commands)                -> root commit for a new document
+save(head, doc->getOperations(), no_commands) -> new commit (you move node->head)
+mergeCommit(tgtHead, incHead, applied, no_commands) -> used inside merge()
 addHead(commit)                 -> fork: second document points here
 release(commit)                 -> drop a head ref (emptybin / exit)
 printLog(head)                  -> log
@@ -44,7 +44,7 @@ copyDocumentLines(src, dst)     -> fork: deep copy lines, same LineIDs
 
 ---- fivePointTwo.h (5.2): explorer = folder tree --------------------
 Node fields: doc, head, name, isFolder, fileId, lastModified, star, parent
-mkdir(name)  newFile(name, tick, graph)  cd(path)  pwd()  open(path)
+mkdir(name)  newFile(name, no_commands, graph)  cd(path)  pwd()  open(path)
 breadcrumb()                    -> prompt text, print it + " $ "
 ls(key, order)                  -> key: name|modified|size|ext, order: asc|desc
 star(p) unstar(p) props: getSize(node), getLineCount(node), getExtension(n)
@@ -53,7 +53,7 @@ resolvePath(path)               -> Node* or NULL (use for fork/merge/common)
 getPath(node)                   -> "/a/b.txt"
 
 ---- fivepointsixMERGE.h (5.6) ---------------------------------------
-merge(exp, incomingName, targetName, graph, inputStream, tick)
+merge(exp, incomingName, targetName, graph, embeds, inputStream, no_commands)
   (inputStream = cin, or the script stream so keep/take come from the file)
 
 ---- 5.7.h (5.7 search) ----------------------------------------------
@@ -75,6 +75,7 @@ remove_file_postings(tree, id)  -> emptybin
 #include "fivepointsixMERGE.h"
 #include "5.7.h"
 #include "fivePointEIGHT.h"
+#include "fivePointNine.h"
 //never include FivePointFive.h, it defines Commit a 2nd time
 
 
@@ -89,7 +90,8 @@ explorer files;
 CommitGraph graph;
 BPlusTree<> searchIndex;
 docGraph links;
-int tick = 0;//now(): +1 per command line
+EmbedGraph embeds;
+int no_commands = 0;//counts the commands that run
 
 //helpers
 
@@ -119,7 +121,8 @@ string restOf(const string& line, int pos)
 	{
 		++start;
 	}
-	while (end >= start && (line[end] == ' ' || line[end] == '\t'))
+	//skip spaces tabs and carriage returns at the end
+	while (end >= start && (line[end] == ' ' || line[end] == '\t' || line[end] == '\r'))
 	{
 		--end;
 	}
@@ -359,8 +362,24 @@ void cmdAs(const string& line, int pos)
 	}
 	else if (verb == "embed")
 	{
-		cout << "error: embed is not implemented yet" << endl;//5.9
-		return;
+		string name = nextWord(line, pos);
+		if (name.empty() || !restOf(line, pos).empty())
+		{
+			cout << "error: usage: as <author> embed <name>" << endl;
+			return;
+		}
+
+		if (lines >= 5000)
+		{
+			cout << "error: limit of 5000 lines per document reached" << endl;
+			return;
+		}
+
+		ok = embedCommand(files, embeds, d, author, name);
+		if (!ok)
+		{
+			return;
+		}
 	}
 	else
 	{
@@ -395,10 +414,23 @@ void cmdShow()
 	{
 		return;
 	}
-	d->doc->print();
+	showWithEmbeds(files, d);
 	linkVertex* vertex = links.getVertex(d->fileId);
-	int outgoing = vertex == NULL ? 0 : vertex->out.getCount();
-	int incoming = vertex == NULL ? 0 : vertex->in.getCount();
+	
+	int outgoing;
+	int incoming;
+
+	if (vertex == NULL)
+	{
+		outgoing = 0;
+		incoming = 0;
+	}
+	else
+	{
+		outgoing = vertex->out.getCount();
+		incoming = vertex->in.getCount();
+	}
+
 	cout << d->name << " | head c" << d->head->id << " | " << d->doc->getLineCount() << " lines | staged "
 		<< d->doc->getOperations().getCount() << " | links out " << outgoing
 		<< " | backlinks " << incoming << " | blocked 0" << endl;
@@ -418,9 +450,16 @@ void cmdSave()
 		cout << "nothing to save" << endl;
 		return;
 	}
-	Commit* com = graph.save(d->head, staged, tick);//moves the head ref for us
+	DynamicArray<EmbedChange> changes;
+	if (!checkSaveEmbeds(files, embeds, d, staged, changes))
+	{
+		return;
+	}
+
+	Commit* com = graph.save(d->head, staged, no_commands);
 	if (com == NULL)
 	{
+		rollbackEmbeds(embeds, changes);
 		cout << "error: save failed" << endl;
 		return;
 	}
@@ -428,7 +467,7 @@ void cmdSave()
 	indexCommit(d, com);
 	applySavedOps(links, files, d, com->ops);
 	d->doc->clearOperations();
-	d->lastModified = tick;
+	d->lastModified = no_commands;
 	cout << "saved c" << com->id << " (" << plural(count, "op") << ")" << endl;
 }
 
@@ -503,7 +542,7 @@ void cmdFork(const string& srcName, const string& newName)
 	{
 		return;
 	}
-	Node* node = files.forkFile(src, newName, tick);
+	Node* node = files.forkFile(src, newName, no_commands);
 	if (node == NULL)
 	{
 		return;//createNode already printed why
@@ -518,6 +557,10 @@ void cmdFork(const string& srcName, const string& newName)
 	graph.addHead(src->head);
 	copy_file_postings(searchIndex, src->fileId, node->fileId);
 	documentAppeared(links, files, node);
+	//give the fork its own vertex and copy its saved embeds
+	embeds.addVertex(node->fileId);
+	embeds.copyEdges(src->fileId, node->fileId);
+	resolvePending(files, embeds);
 	cout << "created " << node->name << " (F" << node->fileId << ") as a fork of "
 		<< src->name << " at c" << src->head->id << endl;
 }
@@ -530,7 +573,7 @@ void cmdMerge(const string& inName, const string& targetName, istream& input)
 	{
 		oldHead = target->head;
 	}
-	merge(files, inName, targetName, graph, input, tick);
+	merge(files, inName, targetName, graph, embeds, input, no_commands);
 	//update search and links if the merge made a commit
 	if (target != NULL && target->head != oldHead)
 	{
@@ -589,6 +632,8 @@ void cmdRm(const string& path)
 	for (int i = 0; i < docs.getCount(); ++i)
 	{
 		documentRemoved(links, files, docs[i]);
+
+		removeEmbedDocument(files, embeds, graph, docs[i]);//removes from the graph as well
 	}
 	files.rm(path);
 }
@@ -600,23 +645,27 @@ void cmdRestore(int number)
 	{
 		return;
 	}
-	if (!item->isFolder)
-	{
-		documentAppeared(links, files, item);
-		return;
-	}
-
 	DynamicArray<Node*> docs;
-	files.collectFiles(item, docs);
-	//add all vertices first so links inside the folder can resolve
+	if (item->isFolder)
+	{
+		files.collectFiles(item, docs);
+	}
+	else
+	{
+		docs.push(item);
+	}
+	//add all vertices first so references inside the folder can resolve
 	for (int i = 0; i < docs.getCount(); ++i)
 	{
 		links.addVertex(docs[i]->fileId);
+		embeds.addVertex(docs[i]->fileId);
 	}
 	for (int i = 0; i < docs.getCount(); ++i)
 	{
 		documentAppeared(links, files, docs[i]);
+		rescanDocument(files, embeds, docs[i]);
 	}
+	resolvePending(files, embeds);
 }
 
 void cmdEmptyBin()
@@ -632,8 +681,6 @@ void cmdEmptyBin()
 	}
 	files.emptybin();
 }
-
-bool runStream(istream& in, bool echo);
 
 void cmdSimilar(int k, int percent)
 {
@@ -784,7 +831,41 @@ void cmdFpTestBloom(int bit_count, int hash_count, int word_count)
 	cout << "measured : " << measured_percent << "% (" << false_positives << " of " << query_count << " queries answered \"probably present\")" << endl;
 }
 
-//runs one command line. returns false on exit
+void cmdBroken()
+{
+	//start at one because file ids start at one
+	for (int id = 1; id < links.slotCount(); id++)
+	{
+		Node* doc = files.findFile(id);
+		if (doc == NULL)
+		{
+			continue;
+		}
+
+		string name = displayName(files, doc);
+
+		//print both kinds before moving to the next file id
+		const linkVertex* link = links.getVertex(id);
+		if (link != NULL)
+		{
+			for (int i = 0; i < link->unresolved.getCount(); i++)
+			{
+				cout << name << " -> " << link->unresolved[i].written << " (link)" << endl;
+			}
+		}
+
+		const GraphVertex* embed = embeds.getVertex(id);
+		if (embed != NULL)
+		{
+			for (int i = 0; i < embed->unresolved.getCount(); i++)
+			{
+				cout << name << " -> " << embed->unresolved[i].name << " (embed)" << endl;
+			}
+		}
+	}
+}
+
+//runs a console command
 bool execute(const string& line, istream& in)
 {
 	int pos = 0;
@@ -804,7 +885,7 @@ bool execute(const string& line, istream& in)
 		word = nextWord(line, pos);
 	}
 
-	int argc = w.getCount() - 1;
+	int arguments_number = w.getCount() - 1;
 
 	if (cmd == "exit")
 	{
@@ -812,17 +893,17 @@ bool execute(const string& line, istream& in)
 	}
 	else if (cmd == "pwd")
 	{
-		if (argc != 0) cout << "error: usage: pwd" << endl;
+		if (arguments_number != 0) cout << "error: usage: pwd" << endl;
 		else files.pwd();
 	}
 	else if (cmd == "cd")
 	{
-		if (argc != 1) cout << "error: usage: cd <path>" << endl;
+		if (arguments_number != 1) cout << "error: usage: cd <path>" << endl;
 		else files.cd(w[1]);
 	}
 	else if (cmd == "ls")
 	{
-		if (argc > 2)
+		if (arguments_number > 2)
 		{
 			cout << "error: usage: ls [name|modified|size|ext] [asc|desc]" << endl;
 		}
@@ -830,77 +911,82 @@ bool execute(const string& line, istream& in)
 		{
 			string key = "name";
 			string order = "asc";
-			if (argc >= 1) key = w[1];
-			if (argc == 2) order = w[2];
+			if (arguments_number >= 1) key = w[1];
+			if (arguments_number == 2) order = w[2];
 			files.ls(key, order);
 		}
 	}
 	else if (cmd == "mkdir")
 	{
-		if (argc != 1) cout << "error: usage: mkdir <name>" << endl;
+		if (arguments_number != 1) cout << "error: usage: mkdir <name>" << endl;
 		else files.mkdir(w[1]);
 	}
 	else if (cmd == "new")
 	{
-		if (argc != 1) cout << "error: usage: new <name>" << endl;
+		if (arguments_number != 1) cout << "error: usage: new <name>" << endl;
 		else
 		{
-			Node* created = files.newFile(w[1], tick, graph);
+			Node* created = files.newFile(w[1], no_commands, graph);
 			if (created != NULL)
 			{
 				documentAppeared(links, files, created);
+				
+				embeds.addVertex(created->fileId);//add the new document to the embed graph
+
+				
+				resolvePending(files, embeds);//connect saved embeds that were waiting for this document
 			}
 		}
 	}
 	else if (cmd == "open")
 	{
-		if (argc != 1) cout << "error: usage: open <name>" << endl;
+		if (arguments_number != 1) cout << "error: usage: open <name>" << endl;
 		else files.open(w[1]);
 	}
 	else if (cmd == "star")
 	{
-		if (argc != 1) cout << "error: usage: star <name>" << endl;
+		if (arguments_number != 1) cout << "error: usage: star <name>" << endl;
 		else files.star(w[1]);
 	}
 	else if (cmd == "unstar")
 	{
-		if (argc != 1) cout << "error: usage: unstar <name>" << endl;
+		if (arguments_number != 1) cout << "error: usage: unstar <name>" << endl;
 		else files.unstar(w[1]);
 	}
 	else if (cmd == "props")
 	{
-		if (argc != 1) cout << "error: usage: props <name>" << endl;
+		if (arguments_number != 1) cout << "error: usage: props <name>" << endl;
 		else files.props(w[1]);
 	}
 	else if (cmd == "rm")
 	{
-		if (argc != 1) cout << "error: usage: rm <name>" << endl;
+		if (arguments_number != 1) cout << "error: usage: rm <name>" << endl;
 		else cmdRm(w[1]);
 	}
 	else if (cmd == "bin")
 	{
-		if (argc != 0) cout << "error: usage: bin" << endl;
+		if (arguments_number != 0) cout << "error: usage: bin" << endl;
 		else files.bin();
 	}
 	else if (cmd == "restore")
 	{
 		int n = 0;
-		if (argc != 1 || toInt(w[1], n) == false) cout << "error: usage: restore <n>" << endl;
+		if (arguments_number != 1 || toInt(w[1], n) == false) cout << "error: usage: restore <n>" << endl;
 		else cmdRestore(n);
 	}
 	else if (cmd == "emptybin")
 	{
-		if (argc != 0) cout << "error: usage: emptybin" << endl;
+		if (arguments_number != 0) cout << "error: usage: emptybin" << endl;
 		else cmdEmptyBin();
 	}
 	else if (cmd == "show")
 	{
-		if (argc != 0) cout << "error: usage: show" << endl;
+		if (arguments_number != 0) cout << "error: usage: show" << endl;
 		else cmdShow();
 	}
 	else if (cmd == "authors")
 	{
-		if (argc != 0) cout << "error: usage: authors" << endl;
+		if (arguments_number != 0) cout << "error: usage: authors" << endl;
 		else
 		{
 			Node* d = needOpenDoc();
@@ -909,12 +995,12 @@ bool execute(const string& line, istream& in)
 	}
 	else if (cmd == "save")
 	{
-		if (argc != 0) cout << "error: usage: save" << endl;
+		if (arguments_number != 0) cout << "error: usage: save" << endl;
 		else cmdSave();
 	}
 	else if (cmd == "discard")
 	{
-		if (argc != 0) cout << "error: usage: discard" << endl;
+		if (arguments_number != 0) cout << "error: usage: discard" << endl;
 		else
 		{
 			Node* d = needOpenDoc();
@@ -923,7 +1009,7 @@ bool execute(const string& line, istream& in)
 	}
 	else if (cmd == "log")
 	{
-		if (argc != 0) cout << "error: usage: log" << endl;
+		if (arguments_number != 0) cout << "error: usage: log" << endl;
 		else
 		{
 			Node* d = needOpenDoc();
@@ -932,35 +1018,35 @@ bool execute(const string& line, istream& in)
 	}
 	else if (cmd == "view")
 	{
-		if (argc != 1) cout << "error: usage: view <commit>" << endl;
+		if (arguments_number != 1) cout << "error: usage: view <commit>" << endl;
 		else cmdView(w[1]);
 	}
 	else if (cmd == "fork")
 	{
-		if (argc != 2) cout << "error: usage: fork <doc> <new-name>" << endl;
+		if (arguments_number != 2) cout << "error: usage: fork <doc> <new-name>" << endl;
 		else cmdFork(w[1], w[2]);
 	}
 	else if (cmd == "common")
 	{
-		if (argc != 2) cout << "error: usage: common <doc1> <doc2>" << endl;
+		if (arguments_number != 2) cout << "error: usage: common <doc1> <doc2>" << endl;
 		else cmdCommon(w[1], w[2]);
 	}
 	else if (cmd == "merge")
 	{
-		if (argc != 3 || w[2] != "into") cout << "error: usage: merge <incoming> into <current>" << endl;
+		if (arguments_number != 3 || w[2] != "into") cout << "error: usage: merge <incoming> into <current>" << endl;
 		else cmdMerge(w[1], w[3], in);
 	}
 	else if (cmd == "search")
 	{
-		if (argc != 1) cout << "error: usage: search <word> or search <prefix>*" << endl;
+		if (arguments_number != 1) cout << "error: usage: search <word> or search <prefix>*" << endl;
 		else cmdSearch(w[1]);
 	}
 	else if (cmd == "similar")
 	{
 		int k = 0;
 		int percent = 80;
-		if (argc < 1 || argc > 2 || !toInt(w[1], k) || k < 1 ||
-			(argc == 2 && (!toInt(w[2], percent) || percent > 100)))
+		if (arguments_number < 1 || arguments_number > 2 || !toInt(w[1], k) || k < 1 ||
+			(arguments_number == 2 && (!toInt(w[2], percent) || percent > 100)))
 		{
 			cout << "error: usage: similar <k> [percent]" << endl;
 		}
@@ -974,7 +1060,7 @@ bool execute(const string& line, istream& in)
 		int bit_count = 0;
 		int hash_count = 0;
 		int word_count = 0;
-		if (argc != 4 || w[1] != "bloom" || !toInt(w[2], bit_count) || bit_count == 0 || !toInt(w[3], hash_count) || hash_count == 0 || !toInt(w[4], word_count))
+		if (arguments_number != 4 || w[1] != "bloom" || !toInt(w[2], bit_count) || bit_count == 0 || !toInt(w[3], hash_count) || hash_count == 0 || !toInt(w[4], word_count))
 		{
 			cout << "error: usage: fptest bloom <m> <k> <n>" << endl;
 		}
@@ -983,48 +1069,28 @@ bool execute(const string& line, istream& in)
 			cmdFpTestBloom(bit_count, hash_count, word_count);
 		}
 	}
-	else if (cmd == "run")
-	{
-		if (argc != 1)
-		{
-			cout << "error: usage: run <file>" << endl;
-		}
-		else
-		{
-			ifstream file(w[1].c_str());
-			if (!file)
-			{
-				cout << "error: " << w[1] << " does not exist" << endl;
-			}
-			else if (runStream(file, true) == false)
-			{
-				return false;//exit inside the script
-			}
-		}
-	}
 	else if (cmd == "backlinks")
 	{
-		if (argc != 0) cout << "error: usage: backlinks" << endl;
+		if (arguments_number != 0) cout << "error: usage: backlinks" << endl;
 		else backlinks(links, files);
 	}
 	else if (cmd == "related")
 	{
 		int hops = 0;
-		if (argc != 1 || !toInt(w[1], hops)) cout << "error: usage: related <h>" << endl;
+		if (arguments_number != 1 || !toInt(w[1], hops)) cout << "error: usage: related <h>" << endl;
 		else related(links, files, hops);
 	}
 	else if (cmd == "broken")
 	{
-		if (argc != 0) cout << "error: usage: broken" << endl;
-		else broken(links, files, "link");
+		if (arguments_number != 0) cout << "error: usage: broken" << endl;
+		else cmdBroken();
 	}
 	else if (cmd == "orphans")
 	{
-		if (argc != 0) cout << "error: usage: orphans" << endl;
+		if (arguments_number != 0) cout << "error: usage: orphans" << endl;
 		else orphans(links, files);
 	}
-	else if (cmd == "block" || cmd == "unblock" || cmd == "blocked"
-		|| cmd == "check" || cmd == "fuzz")
+	else if (cmd == "block" || cmd == "unblock" || cmd == "blocked" || cmd == "check" || cmd == "fuzz")
 	{
 		cout << "error: " << cmd << " is not implemented yet" << endl;
 	}
@@ -1035,40 +1101,72 @@ bool execute(const string& line, istream& in)
 	return true;
 }
 
-//reads commands until the stream ends. echo = script mode (print the command after the prompt)
+bool runStream(istream& in, bool echo);
+
+//opens a script and runs its commands
+bool run_file(const string& fileName)
+{
+	ifstream file(fileName);
+	if (!file)
+	{
+		cout << "error: " << fileName << " does not exist" << endl;
+		return true;
+	}
+	return runStream(file, true);
+}
+
+//handles run or sends the command to execute
+bool runCommandLine(const string& line, istream& in)
+{
+	int pos = 0;
+	if (nextWord(line, pos) != "run")
+	{
+		return execute(line, in);
+	}
+
+	string fileName = nextWord(line, pos);
+	if (fileName.empty() || !restOf(line, pos).empty())
+	{
+		cout << "error: usage: run <file>" << endl;
+		return true;
+	}
+
+	return run_file(fileName);
+}
+
+//reads commands from the terminal or a file
 //returns false if exit was typed
 bool runStream(istream& in, bool echo)
 {
 	string line;
 	while (true)
 	{
-		if (echo == false)
+		if (!echo)
 		{
 			cout << files.breadcrumb() << " $ ";
 		}
 		if (!getline(in, line))
 		{
-			if (echo == false)
+			if (!echo)
 			{
 				cout << endl;
 			}
 			return true;
 		}
-		if (line.size() > 0 && line[line.size() - 1] == '\r')
+
+		line = restOf(line, 0);
+		if (line.empty() || line[0] == '#')
 		{
-			line.erase(line.size() - 1);//windows line endings
+			continue;
 		}
-		string trimmed = restOf(line, 0);
-		if (trimmed == "" || trimmed[0] == '#')
+
+		if (echo)
 		{
-			continue;//no echo, no tick
+			cout << files.breadcrumb() << " $ " << line << endl;
 		}
-		if (echo == true)
-		{
-			cout << files.breadcrumb() << " $ " << trimmed << endl;
-		}
-		++tick;
-		if (execute(trimmed, in) == false)
+
+		no_commands++;
+		if (!runCommandLine(line, in))
 		{
 			return false;
 		}
@@ -1095,9 +1193,11 @@ int main()
 	cout << "Choose 1 or 2: ";
 
 	int choice;
-	if (!(cin >> choice) || (choice != 1 && choice != 2))
+	cin >> choice;
+
+	if (choice != 1 && choice != 2)
 	{
-		cout << "error: choose 1 or 2\n";
+		cout << "error: choose 1 or 2" << endl;
 		return 0;
 	}
 	//ckear leftover
@@ -1116,15 +1216,7 @@ int main()
 		string fileName;
 		if (getline(cin, fileName))
 		{
-			ifstream file(fileName);
-			if (file)
-			{
-				runStream(file, true);
-			}
-			else
-			{
-				cout << "error: " << fileName << " does not exist\n";
-			}
+			run_file(fileName);
 		}
 	}
 
