@@ -1,4 +1,4 @@
-//5.9 embeds and cycle detection (DFS) - declarations only, bodies still to write
+//embeds and cycle checks
 #pragma once
 #include <iostream>
 #include <string>
@@ -7,48 +7,48 @@
 #include "fivePointTwo.h"
 using namespace std;
 
-//=================== graph pieces (same shape as the 5.8 link graph) ===================
+//embed graph
 
-//one edge in an adjacency list: the doc on the other end + how many times it's referenced
+//stores a linked document and its count
 struct GraphEdge
 {
-	int otherFileId = 0;//FileID at the other end of the edge
-	int count = 0;//how many {{embed:x}} in the saved text point this way, edge is removed at 0
+	int otherFileId = 0;//file id at the other end
+	int count = 0;//number of saved embeds to this document
 };
 
-//an embed whose target isnt a live document yet (kept until it resolves)
+//an embed with a missing target
 struct UnresolvedRef
 {
-	string name;//target exactly as written inside {{embed:...}}
-	int count = 0;//how many times the saved text has it
+	string name;//target name as written
+	int count = 0;//number of saved embeds with this target
 };
 
-//one vertex per live document
+//one vertex for each live document
 struct GraphVertex
 {
-	int fileId = 0;//the document this vertex belongs to
-	DynamicArray<GraphEdge> outgoing;//docs this one embeds, in the order first created
-	DynamicArray<GraphEdge> incoming;//docs that embed this one (reverse view)
-	DynamicArray<UnresolvedRef> unresolved;//embeds that dont point at a live doc yet
+	int fileId = 0;//file id for this vertex
+	DynamicArray<GraphEdge> outgoing;//documents this one embeds in order
+	DynamicArray<GraphEdge> incoming;//documents that embed this one
+	DynamicArray<UnresolvedRef> unresolved;//embeds waiting for a target
 };
 
-//one record of a tentative change so a failed save/merge can undo it
+//stores one change so it can be undone
 struct EmbedChange
 {
-	int fromId = 0;//source FileID
-	int toId = 0;//target FileID (0 if it went to the unresolved list)
-	string name;//target name, used when toId is 0
-	int delta = 0;//+1 added, -1 removed
+	int fromId = 0;//source file id
+	int toId = 0;//target file id or zero if unresolved
+	string name;//target name used when unresolved
+	int delta = 0;//one for an addition and negative one for a removal
 };
 
-//directed graph of embeds: FileID -> vertex
+//stores embed edges by file id
 class EmbedGraph
 {
 private:
-	HashMap<int, GraphVertex*> vertices;//FileID -> vertex
-	DynamicArray<int> vertexIds;//every FileID in the graph, since HashMap cant be looped over
+	HashMap<int, GraphVertex*> vertices;//finds a vertex by file id
+	DynamicArray<int> vertexIds;//keeps the file ids for looping through the graph
 
-	//index of the edge to otherId in list, or -1 if there isnt one
+	//finds the edge index or returns negative one
 	int findEdge(const DynamicArray<GraphEdge>& list, int otherId) const {
 		for (int i = 0;i < list.getCount(); i++) {
 			if (list[i].otherFileId==otherId ) {
@@ -59,7 +59,7 @@ private:
 		return -1;
 	}
 
-	//index of name in the unresolved list, or -1
+	//finds the unresolved entry or returns negative one
 	int findUnresolved(const DynamicArray<UnresolvedRef>& list, const string& name) const {
 		for (int i = 0; i < list.getCount();i++) {
 			if (list[i].name == name) {
@@ -83,7 +83,7 @@ public:
 		}
 	}
 
-	//adds an empty vertex for a new/forked/restored doc
+	//adds an empty vertex for a live document
 	bool addVertex(int fileId)
 	{
 		if (getVertex(fileId) != nullptr)
@@ -97,7 +97,7 @@ public:
 		return true;
 	}
 
-	//vertex of this doc, or NULL
+	//returns the vertex or null
 	GraphVertex* getVertex(int fileId) {
 		GraphVertex** found = vertices.find(fileId);
 		if (found != nullptr)
@@ -107,7 +107,7 @@ public:
 		return nullptr;
 	}
 
-	//count +1 on from->to, creates the edge (both lists) if new
+	//adds one reference to both edge lists
 	bool addEdge(int fromId, int toId)
 	{
 		GraphVertex* from = getVertex(fromId);
@@ -142,7 +142,7 @@ public:
 		return true;
 	}
 
-	//count -1 on from->to, removes the edge from both lists at 0
+	//removes the edge from both lists when the count reaches zero
 bool removeEdge(int fromId, int toId)
 {
 	GraphVertex* from = getVertex(fromId);
@@ -177,7 +177,7 @@ bool removeEdge(int fromId, int toId)
 	return true;
 }
 
-// copies every outgoing edge and unresolved entry of srcId onto newId (fork)
+//copies outgoing edges and unresolved embeds for a fork
 bool copyEdges(int srcId, int newId)
 {
 	GraphVertex* src = getVertex(srcId);
@@ -216,7 +216,7 @@ bool copyEdges(int srcId, int newId)
 	return true;
 }
 
-// removes a doc (rm/emptybin): drops its edges from neighbours' lists, embeds that pointed at it become unresolved under targetName
+//removes a vertex and keeps its incoming embeds unresolved
 void removeVertex(int fileId, const string& targetName)
 {
 	GraphVertex* v = getVertex(fileId);
@@ -224,7 +224,7 @@ void removeVertex(int fileId, const string& targetName)
 		return;
 	}
 
-	//Remove this doc from outgoing neighbours inc lists
+	//removes this document from the incoming lists of its targets
 	for (int i = 0; i < v->outgoing.getCount(); i++){
 		GraphVertex* other = getVertex(v->outgoing[i].otherFileId);
 		if (other != nullptr){
@@ -235,7 +235,7 @@ void removeVertex(int fileId, const string& targetName)
 		}
 	}
 
-	//Docs that embedde hold unresolved refs under targetName
+	//keeps embeds to this document as unresolved
 	for (int i = 0; i < v->incoming.getCount(); i++){
 		int embedderId = v->incoming[i].otherFileId;
 		int refCount = v->incoming[i].count;
@@ -251,7 +251,7 @@ void removeVertex(int fileId, const string& targetName)
 		}
 	}
 
-	//Remove from map, vertexIds list, and free memory
+	//removes the vertex and frees its memory
 	vertices.remove(fileId);
 	for (int i = 0; i < vertexIds.getCount(); i++){
 		if (vertexIds[i] == fileId){
@@ -263,7 +263,7 @@ void removeVertex(int fileId, const string& targetName)
 	delete v;
 }
 
-	//count +1 on an unresolved embed of fromId
+	//adds one unresolved reference
 	bool addUnresolved(int fromId, const string& name){
 		GraphVertex* vertex = getVertex(fromId);
 		if (vertex == nullptr)
@@ -273,7 +273,7 @@ void removeVertex(int fileId, const string& targetName)
 		int index = findUnresolved(vertex->unresolved, name);
 		if (index != -1)
 		{
-			vertex->unresolved[index].count++;//seen before, just count it
+			vertex->unresolved[index].count++;//increases the count for an existing target
 			return true;
 		}
 		UnresolvedRef ref;
@@ -282,7 +282,7 @@ void removeVertex(int fileId, const string& targetName)
 		return vertex->unresolved.push(ref);
 	}
 
-	//count -1 on an unresolved embed, removed at 0
+	//removes the unresolved entry when its count reaches zero
 	bool removeUnresolved(int fromId, const string& name)
 	{
 		GraphVertex* vertex = getVertex(fromId);
@@ -303,16 +303,16 @@ void removeVertex(int fileId, const string& targetName)
 		return true;
 	}
 
-	//every FileID in the graph (for loops over all docs)
+	//returns all file ids in the graph
 	const DynamicArray<int>& getVertexIds() const
 	{
 		return vertexIds;
 	}
 };
 
-//=================== reading embeds out of text ===================
+//reading embeds from text
 
-//fills names with every target written as {{embed:name}} in the text, repeats kept
+//reads all embed targets and keeps repeats
 void extractEmbeds(const string& text, DynamicArray<string>& names){
 	string prefix = "{{embed:";
 	int prefixLen = (int)prefix.size();
@@ -323,18 +323,18 @@ void extractEmbeds(const string& text, DynamicArray<string>& names){
 			if (endPos != string::npos && (int)endPos > i + prefixLen){
 				string target = text.substr(i + prefixLen, (int)endPos - (i + prefixLen));
 				names.push(target);
-				i = (int)endPos + 1; // loop's i++ will move to endPos + 2
+				i = (int)endPos + 1; //skips past the closing braces
 			}
 		}
 	}
 }
 
-//true if the text is exactly one embed line, name gets the target
+//checks for a single embed line and reads its target
 bool isEmbedLine(const string& text, string& name)
 {
 	string start = "{{embed:";
 	int length = (int)text.size();
-	//needs "{{embed:" + at least 1 char + "}}"
+	//checks for an embed with a target name
 	if (length < (int)start.size() + 3 || text.substr(0, start.size()) != start || text.substr(length - 2) != "}}")
 	{
 		return false;
@@ -343,14 +343,14 @@ bool isEmbedLine(const string& text, string& name)
 	return true;
 }
 
-//finds the doc an embed names: a plain name is in source's folder, /a/b.txt is absolute, NULL if not a live doc
+//resolves a name from the source folder or an absolute path
 Node* resolveEmbed(explorer& files, Node* source, const string& name){
 	if (source == NULL){
 		return NULL;
 	}
 	string path = name;
 	if (name.size() > 0 && name[0] != '/'){
-		path = files.joinPath(files.getPath(source->parent), name);//same folder as the source
+		path = files.joinPath(files.getPath(source->parent), name);//uses the same folder as the source
 	}
 	Node* target = files.resolvePath(path);
 	if (target == NULL || target->isFolder == true){
@@ -359,9 +359,9 @@ Node* resolveEmbed(explorer& files, Node* source, const string& name){
 	return target;
 }
 
-//=================== cycle check (iterative DFS) ===================
+//cycle check with a stack
 
-//dry run: would u -> v make a cycle? u == v is a cycle; else DFS from v on outgoing edges with a Stack looking for u, path gets u v ... u when found
+//checks if the target can reach the source
 bool wouldCreateCycle(EmbedGraph& graph, int u, int v, DynamicArray<int>& path){
 	while (!path.empty()){
 		path.pop();
@@ -393,7 +393,7 @@ bool wouldCreateCycle(EmbedGraph& graph, int u, int v, DynamicArray<int>& path){
 			int nextId = currV->outgoing[i].otherFileId;
 
 			if (nextId == u){
-				// Reconstructusing  Stack
+				//rebuilds the path with a stack
 				Stack<int> rev;
 				rev.push(u);
 
@@ -408,7 +408,7 @@ bool wouldCreateCycle(EmbedGraph& graph, int u, int v, DynamicArray<int>& path){
 				}
 				rev.push(v);
 
-				//path is v ... u v, like "menu -> starters -> sauces -> menu"
+				//closes the path by adding the target again
 				while (!rev.isEmpty()){
 					int id = 0;
 					rev.peek(id);
@@ -429,9 +429,9 @@ bool wouldCreateCycle(EmbedGraph& graph, int u, int v, DynamicArray<int>& path){
 
 	return false;
 }
-//FileID -> its node in the live tree, or NULL (searches the live docs)
+//finds a document by file id in the live tree
 Node* findDocNode(explorer& files, int fileId) {
-		Node* root = files.resolvePath("/");//"/" is in the path table, gives the root
+		Node* root = files.resolvePath("/");//starts the search at the root
 		if (root == nullptr){
 			return nullptr;
 		}
@@ -462,7 +462,7 @@ Node* findDocNode(explorer& files, int fileId) {
 		return nullptr;
 }
 
-//FileID -> doc name for printing
+//gets the document name for printing
 string nameOf(explorer& files, int fileId) {
 	Node* node = findDocNode(files, fileId);
 	if (node == nullptr){
@@ -471,7 +471,7 @@ string nameOf(explorer& files, int fileId) {
 	return node->name;
 }
 
-//prints the cycle on its own line with 2 leading spaces: "  menu.txt -> starters.txt -> sauces.txt -> menu.txt"
+//prints the cycle with two leading spaces
 void printCycle(explorer& files, const DynamicArray<int>& path){
 	cout << "  ";
 	for (int i = 0; i < path.getCount(); i++){
@@ -483,9 +483,9 @@ void printCycle(explorer& files, const DynamicArray<int>& path){
 	cout << endl;
 }
 
-//=================== the embed command ===================
+//embed command
 
-//as <author> embed <name>: checks target, runs wouldCreateCycle, on a cycle prints "error: embed rejected, it would create a cycle" + the cycle and stages nothing, else stages InsertLine "{{embed:name}}" at the end
+//checks for a cycle before staging the embed
 bool embedCommand(explorer& files, EmbedGraph& graph, Node* current, const string& author, const string& name){
 	if (current == nullptr || current->isFolder || current->doc == nullptr){
 		return false;
@@ -504,9 +504,9 @@ bool embedCommand(explorer& files, EmbedGraph& graph, Node* current, const strin
 	int endLine = current->doc->getLineCount() + 1;
 	return current->doc->stageInsert(endLine, "{{embed:" + name + "}}", author);
 }
-//=================== save and merge (saved-text rule) ===================
+//save and merge checks
 
-//for one op: embeds only in the old text are removed, embeds only in the new text are added (tentatively, each one cycle checked), changes are logged for rollback
+//checks embed changes and records them so they can be undone
 bool applyEmbedOp(explorer& files, EmbedGraph& graph, Node* doc, const LineOperation& op, DynamicArray<EmbedChange>& changes, DynamicArray<int>& cyclePath){
 	if (doc == nullptr){
 		return false;
@@ -517,7 +517,7 @@ bool applyEmbedOp(explorer& files, EmbedGraph& graph, Node* doc, const LineOpera
 	extractEmbeds(op.oldText, oldNames);
 	extractEmbeds(op.newText, newNames);
 
-	// Cancel out embeds that stayed in both oldText and newText
+	//skips embeds that appear in both versions
 	DynamicArray<bool> oldMatched;
 	DynamicArray<bool> newMatched;
 	for (int i = 0; i < oldNames.getCount(); i++){
@@ -537,7 +537,7 @@ bool applyEmbedOp(explorer& files, EmbedGraph& graph, Node* doc, const LineOpera
 		}
 	}
 
-	// 1. Remove embeds that were only in oldText
+	//removes embeds only in the old text
 	for (int i = 0; i < oldNames.getCount(); i++){
 		if (oldMatched[i]){
 			continue;
@@ -553,7 +553,7 @@ bool applyEmbedOp(explorer& files, EmbedGraph& graph, Node* doc, const LineOpera
 		}
 	}
 
-	// add embeds that are only in newText
+	//adds embeds only in the new text
 	for (int j = 0; j < newNames.getCount(); j++){
 		if (newMatched[j]){
 			continue;
@@ -562,7 +562,7 @@ bool applyEmbedOp(explorer& files, EmbedGraph& graph, Node* doc, const LineOpera
 		const string& refName = newNames[j];
 		Node* target = resolveEmbed(files, doc, refName);
 		if (target != nullptr){
-			graph.addVertex(target->fileId);//make sure both ends are in the graph (false if already there, fine)
+			graph.addVertex(target->fileId);//makes sure the target has a vertex
 			if (wouldCreateCycle(graph, doc->fileId, target->fileId, cyclePath)){
 				return false;
 			}
@@ -582,7 +582,7 @@ bool applyEmbedOp(explorer& files, EmbedGraph& graph, Node* doc, const LineOpera
 	return true;
 }
 
-//undoes every logged change, newest first
+//undoes changes from newest to oldest
 void rollbackEmbeds(EmbedGraph& graph, const DynamicArray<EmbedChange>& changes){
 	for (int i = changes.getCount() - 1; i >= 0; i--){
 		const EmbedChange& ch = changes[i];
@@ -604,29 +604,29 @@ void rollbackEmbeds(EmbedGraph& graph, const DynamicArray<EmbedChange>& changes)
 	}
 }
 
-//prints the reject message for save or merge, + the cycle if there was one
+//prints the error and the cycle if there is one
 void printRejected(explorer& files, const string& what, const DynamicArray<int>& cyclePath){
 	if (cyclePath.getCount() > 0){
 		cout << "error: " << what << " rejected, it would create an embed cycle" << endl;
 		printCycle(files, cyclePath);
 	}
 	else{
-		cout << "error: " << what << " failed" << endl;//not a cycle, something else went wrong
+		cout << "error: " << what << " failed" << endl;//prints a general error when there is no cycle
 	}
 }
 
-//runs applyEmbedOp on every staged op before save; on a cycle rolls back, prints "error: save rejected, it would create an embed cycle" + the cycle, returns false so the doc stays staged
+//checks staged embeds before saving
 bool checkSaveEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const CircularQueue<LineOperation>& ops){
 	if (doc == nullptr){
 		return false;
 	}
-	graph.addVertex(doc->fileId);//false if already there, fine
+	graph.addVertex(doc->fileId);//makes sure the source has a vertex
 
 	DynamicArray<EmbedChange> changes;
 	DynamicArray<int> cyclePath;
 	for (int i = 0; i < ops.getCount(); i++){
 		if (!applyEmbedOp(files, graph, doc, ops.get(i), changes, cyclePath)){
-			rollbackEmbeds(graph, changes);//one failure undoes the whole save
+			rollbackEmbeds(graph, changes);//undoes all embed changes if the save fails
 			printRejected(files, "save", cyclePath);
 			return false;
 		}
@@ -634,7 +634,7 @@ bool checkSaveEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const Circul
 	return true;
 }
 
-//same as checkSaveEmbeds for the ops a merge applied; on a cycle prints "error: merge rejected, it would create an embed cycle" + the cycle and the merge is cancelled
+//checks the embeds added or removed by a merge
 bool checkMergeEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const DynamicArray<LineOperation>& applied){
 	if (doc == nullptr){
 		return false;
@@ -653,9 +653,9 @@ bool checkMergeEmbeds(explorer& files, EmbedGraph& graph, Node* doc, const Dynam
 	return true;
 }
 
-//=================== keeping the graph in sync ===================
+//keeping the graph up to date
 
-//after new/fork/restore: scans every doc's unresolved list and turns entries that now match a live doc into edges
+//resolves missing targets when documents appear
 void resolvePending(explorer& files, EmbedGraph& graph){
 	const DynamicArray<int>& ids = graph.getVertexIds();
 	for (int i = 0; i < ids.getCount(); i++){
@@ -663,16 +663,16 @@ void resolvePending(explorer& files, EmbedGraph& graph){
 		GraphVertex* source = graph.getVertex(sourceId);
 		Node* sourceNode = findDocNode(files, sourceId);
 		if (source == nullptr || sourceNode == nullptr){
-			continue;//binned docs arent in the live tree, leave them alone
+			continue;//skips documents that are not live
 		}
 
-		//go backwards so removing an entry doesnt skip the next one
+		//loops backwards because entries can be removed
 		for (int j = source->unresolved.getCount() - 1; j >= 0; j--){
-			string name = source->unresolved[j].name;//copy, the entry gets removed below
+			string name = source->unresolved[j].name;//copies the name before removing the entry
 			int refCount = source->unresolved[j].count;
 			Node* target = resolveEmbed(files, sourceNode, name);
 			if (target == nullptr){
-				continue;//still missing
+				continue;//target is still missing
 			}
 			graph.addVertex(target->fileId);
 			for (int c = 0; c < refCount; c++){
@@ -683,7 +683,7 @@ void resolvePending(explorer& files, EmbedGraph& graph){
 	}
 }
 
-//restore: rebuilds a doc's outgoing embeds from its saved text (its working text equals saved text, rm refuses staged docs)
+//rebuilds outgoing embeds from the saved text after restore
 void rescanDocument(explorer& files, EmbedGraph& graph, Node* doc){
 	if (doc == nullptr || doc->isFolder || doc->doc == nullptr){
 		return;
@@ -706,9 +706,9 @@ void rescanDocument(explorer& files, EmbedGraph& graph, Node* doc){
 	}
 }
 
-//=================== show with embeds ===================
+//showing embedded text
 
-//prints doc's lines without numbers, 4 spaces per level; a doc already being expanded prints "[embed cycle skipped]", stops past 8 levels
+//indents four spaces per level and stops after eight levels
 void expandEmbed(explorer& files, Node* doc, int level, HashMap<int, bool>& expanding){
 	if (doc == nullptr || doc->doc == nullptr || level > 8){
 		return;
@@ -718,7 +718,7 @@ void expandEmbed(explorer& files, Node* doc, int level, HashMap<int, bool>& expa
 		indent += " ";
 	}
 	if (expanding.find(doc->fileId) != nullptr){
-		cout << indent << "[embed cycle skipped]" << endl;//safety net, already being shown higher up
+		cout << indent << "[embed cycle skipped]" << endl;//skips a document already on this path
 		return;
 	}
 
@@ -731,16 +731,16 @@ void expandEmbed(explorer& files, Node* doc, int level, HashMap<int, bool>& expa
 			expandEmbed(files, resolveEmbed(files, doc, name), level + 1, expanding);
 		}
 	}
-	expanding.remove(doc->fileId);//done with it, a sibling embed may show it again
+	expanding.remove(doc->fileId);//lets another embed show this document again
 }
 
-//show: prints the doc with line numbers, every embed line is followed by the embedded doc's lines
+//prints numbered lines and expands embeds below them
 void showWithEmbeds(explorer& files, Node* doc){
 	if (doc == nullptr || doc->doc == nullptr){
 		return;
 	}
 	HashMap<int, bool> expanding;
-	expanding.insert(doc->fileId, true);//the doc itself counts as being expanded
+	expanding.insert(doc->fileId, true);//marks the main document as being shown
 
 	for (int i = 1; i <= doc->doc->getLineCount(); i++){
 		LineNode* line = doc->doc->getLine(i);
@@ -752,7 +752,7 @@ void showWithEmbeds(explorer& files, Node* doc){
 	}
 }
 
-//number of distinct docs this doc embeds (for a status line if needed)
+//counts the distinct documents this one embeds
 int embedsOut(EmbedGraph& graph, int fileId)
 {
 	GraphVertex* vertex = graph.getVertex(fileId);
