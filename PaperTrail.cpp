@@ -76,6 +76,7 @@ remove_file_postings(tree, id)  -> emptybin
 #include "5.7.h"
 #include "fivePointEIGHT.h"
 #include "fivePointNine.h"
+
 //never include FivePointFive.h, it defines Commit a 2nd time
 
 
@@ -84,13 +85,14 @@ using namespace std;
 
 #include <cmath>
 #include "SihMihLarihTih.h"
-
+#include "fivepointELEven.h"
 //everything shared by all commands
 explorer files;
 CommitGraph graph;
 BPlusTree<> searchIndex;
 docGraph links;
 EmbedGraph embeds;
+blockList blocks;
 int no_commands = 0;//counts the commands that run
 
 //helpers
@@ -405,6 +407,14 @@ void cmdAs(const string& line, int pos)
 		name = "EditLine";
 	}
 	cout << "staged " << name << "(L" << op.lineId << ")" << endl;
+	if (op.type != "delete")
+	{
+		LineNode* node = doc->findLine(op.lineId);
+		if (node != NULL)
+		{
+			blocks.checkLine(lineNumberOf(node), node->text);
+		}
+	}
 }
 
 void cmdShow()
@@ -433,7 +443,7 @@ void cmdShow()
 
 	cout << d->name << " | head c" << d->head->id << " | " << d->doc->getLineCount() << " lines | staged "
 		<< d->doc->getOperations().getCount() << " | links out " << outgoing
-		<< " | backlinks " << incoming << " | blocked 0" << endl;
+		<< " | backlinks " << incoming << " | blocked "<<blocks.blockedCount(*d->doc) << endl;
 }
 
 void cmdSave()
@@ -579,6 +589,19 @@ void cmdMerge(const string& inName, const string& targetName, istream& input)
 	{
 		indexCommit(target, target->head);
 		applySavedOps(links, files, target, target->head->ops);
+		for (int i = 0; i < target->head->ops.getCount(); ++i) //ali.. warn for line jo mereg
+		{
+			const LineOperation& op = target->head->ops.get(i);
+			if (op.type == "delete")
+			{
+				continue;
+			}
+			LineNode* node = target->doc->findLine(op.lineId);
+			if (node != NULL)
+			{
+				blocks.checkLine(lineNumberOf(node), node->text);
+			}
+		}
 	}
 }
 
@@ -821,7 +844,7 @@ void cmdFpTestBloom(int bit_count, int hash_count, int word_count)
 			false_positives++;
 		}
 	}
-
+	
 	double load = double(hash_count) * word_count / bit_count;
 	double formula_percent = 100.0 * std::pow(1.0 - std::exp(-load), hash_count);
 	double measured_percent = 100.0 * false_positives / query_count;
@@ -830,7 +853,33 @@ void cmdFpTestBloom(int bit_count, int hash_count, int word_count)
 	cout << "formula : " << formula_percent << "% (1 - e^(-kn/m))^k" << endl;
 	cout << "measured : " << measured_percent << "% (" << false_positives << " of " << query_count << " queries answered \"probably present\")" << endl;
 }
-
+//ali
+void cmdFpTestCounting(int counter_count, int hash_count, int word_count)
+{
+	counterBloom filter(counter_count, hash_count);
+	//insert the words starting with w
+	for (int i = 0; i < word_count; i++)
+	{
+		filter.add("w" + to_string(i));
+	}
+	const int query_count = 10000;
+	int false_positives = 0;
+	//every hit is a false positive because no x words were inserted
+	for (int i = 0; i < query_count; i++)
+	{
+		if (filter.mightHave("x" + to_string(i)))
+		{
+			false_positives++;
+		}
+	}
+	double load = double(hash_count) * word_count / counter_count;
+	double formula_percent = 100.0 * std::pow(1.0 - std::exp(-load), hash_count);
+	double measured_percent = 100.0 * false_positives / query_count;
+	cout << "fptest counting m=" << counter_count << " k=" << hash_count << " n=" << word_count << endl;
+	cout << "formula : " << formula_percent << "% (1 - e^(-kn/m))^k" << endl;
+	cout << "measured : " << measured_percent << "% (" << false_positives << " of " << query_count << " queries answered \"probably present\")" << endl;
+	cout << "saturated : " << filter.saturated() << " of " << counter_count << " counters at 15" << endl;
+}
 void cmdBroken()
 {
 	//start at one because file ids start at one
@@ -1060,13 +1109,17 @@ bool execute(const string& line, istream& in)
 		int bit_count = 0;
 		int hash_count = 0;
 		int word_count = 0;
-		if (arguments_number != 4 || w[1] != "bloom" || !toInt(w[2], bit_count) || bit_count == 0 || !toInt(w[3], hash_count) || hash_count == 0 || !toInt(w[4], word_count))
+		if (arguments_number != 4 || (w[1] != "bloom" && w[1]!="counting") || !toInt(w[2], bit_count) || bit_count == 0 || !toInt(w[3], hash_count) || hash_count == 0 || !toInt(w[4], word_count))
 		{
-			cout << "error: usage: fptest bloom <m> <k> <n>" << endl;
+			cout << "error: usage: fptest <bloom|counting> <m> <k> <n>" << endl;
+		}
+		else if (w[1] == "bloom")
+		{
+			cmdFpTestBloom(bit_count, hash_count, word_count);
 		}
 		else
 		{
-			cmdFpTestBloom(bit_count, hash_count, word_count);
+			cmdFpTestCounting(bit_count, hash_count, word_count);
 		}
 	}
 	else if (cmd == "backlinks")
@@ -1090,7 +1143,22 @@ bool execute(const string& line, istream& in)
 		if (arguments_number != 0) cout << "error: usage: orphans" << endl;
 		else orphans(links, files);
 	}
-	else if (cmd == "block" || cmd == "unblock" || cmd == "blocked" || cmd == "check" || cmd == "fuzz")
+	else if (cmd == "block")
+	{
+		if (arguments_number != 1) cout << "error: usage: block <word>" << endl;
+		else blocks.block(w[1]);
+		}
+	else if (cmd == "unblock")
+	{
+		if (arguments_number != 1) cout << "error: usage: unblock <word>" << endl;
+		else blocks.unblock(w[1]);
+		}
+	else if (cmd == "blocked")
+	{
+		if (arguments_number != 0) cout << "error: usage: blocked" << endl;
+		else blocks.printBlocked();
+		}
+	else if (cmd == "check" || cmd == "fuzz")
 	{
 		cout << "error: " << cmd << " is not implemented yet" << endl;
 	}
