@@ -77,10 +77,6 @@ remove_file_postings(tree, id)  -> emptybin
 #include "fivePointEIGHT.h"
 #include "fivePointNine.h"
 
-//never include FivePointFive.h, it defines Commit a 2nd time
-
-
-
 using namespace std;
 
 #include <cmath>

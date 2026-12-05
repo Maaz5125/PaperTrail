@@ -8,7 +8,7 @@
 using namespace std;
 void getPositions(const string& w, int m, int k, DynamicArray<int>& out)
 {
-	while (out.empty() != false)
+	while (out.empty() != true)
 	{
 		out.pop();
 	}
@@ -120,6 +120,7 @@ string lowerWord(const string& word)
 			s[i] = s[i] - 'A' + 'a';
 		}
 	}
+	return s;
 }
 
 class blockList
