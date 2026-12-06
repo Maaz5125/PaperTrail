@@ -38,7 +38,7 @@ bool validLinkTrgt(explorer& exp, const string& inner) //checks inside [], like 
 
 void findLinks(explorer& exp, const string& txt, DynamicArray<string>& out)
 {
-	int n = txt.size();
+	const int n = static_cast<int>(txt.size());
 	int i = 0;
 	while (i + 1 < n)
 	{

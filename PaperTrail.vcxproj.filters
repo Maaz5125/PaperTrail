@@ -20,6 +20,9 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="5.7.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="DataStructures.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -45,6 +48,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="fivePointNine.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="fivePointTwelve.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

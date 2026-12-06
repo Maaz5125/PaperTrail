@@ -111,7 +111,6 @@ bool printAllocReport(){
     return true;
 }
 
-// ================= EMPTYING THE ENGINE =================
 
 //frees every document, commit, index node and graph vertex
 //the globals are destroyed by hand here, so emptyEngineBack() must run right after
@@ -161,7 +160,7 @@ void collectAllDocs(DynamicArray<Node*>& out){
     files.binDocs(out);
 }
 
-//the saved text of a document, rebuilt by replaying its first-parent chain
+//the saved text of a document, rebuilt by replaying its first parent chain
 //built once per check for each doc that needs it, thrown away when the check ends
 struct SavedTexts{
     DynamicArray<Node*> docs;
@@ -1202,19 +1201,4 @@ void testingCommand(DynamicArray<string>& w){
         return;
     }
     cmdFuzz((unsigned long long)seed, (int)count);
-}
-
-//end of the program: last check line, free it all, print the allocation report
-//returns what main should return (1 on a leak)
-int finishProgram(){
-    if (checkOn){
-        cmdCheckOff();
-    }
-    freeEverything();
-    bool clean = printAllocReport();
-    emptyEngineBack();//the globals still get destroyed after main, so give them something empty to destroy
-    if (!clean || checkFailed){
-        return 1;
-    }
-    return 0;
 }

@@ -134,7 +134,7 @@ public:
 			full = getPath(currFolder); //start from folder we in cuh
 		}
 
-		int length = path.size();
+		const int length = (int)(path.size());
 		string step = "";
 		for (int i = 0; i <= length; ++i)
 		{
@@ -147,7 +147,7 @@ public:
 
 			if (step == "")
 			{
-				//empty step, e.g. the first '/' of an absolute path
+				//empty step eg the first '/' of an absolute path
 			}
 			else if (step == "..")
 			{
@@ -157,7 +157,7 @@ public:
 				}
 				//find the last '/' and cut everything after it
 				int lastSlash = 0;
-				for (int j = 0; j < (int)full.size(); ++j)
+				for (int j = 0; j < static_cast<int>(full.size()); ++j)
 				{
 					if (full[j] == '/')
 					{

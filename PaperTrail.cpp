@@ -79,9 +79,10 @@ remove_file_postings(tree, id)  -> emptybin
 
 using namespace std;
 
-#include <cmath>
+
 #include "SihMihLarihTih.h"
 #include "fivepointELEven.h"
+#include "fivePointTwelve.h"
 //everything shared by all commands
 explorer files;
 CommitGraph graph;
@@ -609,11 +610,19 @@ void cmdSearch(const string& term)
 	DynamicArray<string> names;
 	DynamicArray<Document*> texts;
 	DynamicArray<const BloomFilter*> filters;
-	for (int i = 0; i < docs.getCount(); ++i)
+	SavedTexts savedTexts;
+	for (int i = 0; i < docs.getCount(); i++)
 	{
 		ids.push(docs[i]->fileId);
 		names.push(docs[i]->name);
-		texts.push(docs[i]->doc);
+		Document* text = docs[i]->doc;
+		if (text->getOperations().empty() == false)
+		{
+			
+			//the search index contains the saved text
+			text = savedTexts.of(docs[i]);
+		}
+		texts.push(text);
 		filters.push(&docs[i]->head->filter);
 	}
 	search(term, searchIndex, ids, names, texts, filters);
@@ -934,6 +943,11 @@ bool execute(const string& line, istream& in)
 
 	if (cmd == "exit")
 	{
+		if (arguments_number != 0)
+		{
+			cout << "error: usage: exit" << endl;
+			return true;
+		}
 		return false;
 	}
 	else if (cmd == "pwd")
@@ -1156,7 +1170,7 @@ bool execute(const string& line, istream& in)
 		}
 	else if (cmd == "check" || cmd == "fuzz")
 	{
-		cout << "error: " << cmd << " is not implemented yet" << endl;
+		testingCommand(w);
 	}
 	else
 	{
@@ -1230,7 +1244,7 @@ bool runStream(istream& in, bool echo)
 		}
 
 		no_commands++;
-		if (!runCommandLine(line, in))
+		if (!runCommandLine(line, in) || !afterCommand(line) || checkFailed)
 		{
 			return false;
 		}
@@ -1252,38 +1266,22 @@ void releaseAll()
 
 int main()
 {
-	cout << "1. Read commands from the terminal\n";
-	cout << "2. Read commands from a file\n";
-	cout << "Choose 1 or 2: ";
+	runStream(cin, false);
 
-	int choice;
-	cin >> choice;
-
-	if (choice != 1 && choice != 2)
+	if (checkOn)
 	{
-		cout << "error: choose 1 or 2" << endl;
-		return 0;
+		cmdCheckOff();
 	}
-	//ckear leftover
+	freeEverything();
+	const bool clean = printAllocReport();
 
-	string leftover;
-	getline(cin, leftover);
-
-	if (choice == 1)
+	emptyEngineBack();
+	if (clean && !checkFailed)
 	{
-		runStream(cin, false);
+		return 0;
 	}
 	else
 	{
-		cout << "Enter the script filename: ";
-
-		string fileName;
-		if (getline(cin, fileName))
-		{
-			run_file(fileName);
-		}
+		return 1;
 	}
-
-	releaseAll();
-	return 0;
 }

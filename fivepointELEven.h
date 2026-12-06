@@ -28,16 +28,28 @@ class counterBloom
 	int k;//positions
 	unsigned char* counters;
 	DynamicArray<int> spots;//reused for pos
+
+	// Even positions use the low four bits and odd positions use the high four.
+	int getCounter(int position) const
+	{
+		int shift = (position % 2) * 4;
+		return (counters[position / 2] >> shift) & 15;
+	}
+
+	void setCounter(int position, int value)
+	{
+		int shift = (position % 2) * 4;
+		int mask = 15 << shift;
+		unsigned char& packed = counters[position / 2];
+		packed = static_cast<unsigned char>((packed & ~mask) | (value << shift));
+	}
+
 public:
 	counterBloom(int size = 1024, int hashes = 3)
 	{
 		m = size;
 		k = hashes;
-		counters = new unsigned char[m];
-		for (int i = 0;i < m;++i)
-		{
-			counters[i] = 0;
-		}
+		counters = new unsigned char[m / 2 + m % 2]{};
 	}
 	~counterBloom()
 	{
@@ -48,9 +60,11 @@ public:
 		getPositions(word, m, k, spots);
 		for (int i = 0;i < spots.getCount();++i)
 		{
-			if (counters[spots[i]] < 15)
+			int position = spots[i];
+			int value = getCounter(position);
+			if (value < 15)
 			{
-				++counters[spots[i]];
+				setCounter(position, value + 1);
 			}
 		}
 	}
@@ -59,9 +73,11 @@ public:
 		getPositions(w, m, k, spots);
 		for (int i = 0;i < spots.getCount();++i)
 		{
-			if (counters[spots[i]] != 15 && counters[spots[i]]>0)
+			int position = spots[i];
+			int value = getCounter(position);
+			if (value > 0 && value < 15)
 			{
-				--counters[spots[i]];
+				setCounter(position, value - 1);
 			}
 		}
 	}
@@ -70,7 +86,7 @@ public:
 		getPositions(w, m, k, spots);
 		for (int i = 0;i < spots.getCount();++i)
 		{
-			if (counters[spots[i]] == 0)
+			if (getCounter(spots[i]) == 0)
 			{
 				return false;
 			}
@@ -83,9 +99,10 @@ public:
 		int biggest = 0;
 		for (int i = 0;i < m;++i)
 		{
-			if (counters[i] > biggest)
+			int value = getCounter(i);
+			if (value > biggest)
 			{
-				biggest = counters[i];
+				biggest = value;
 			}
 		}
 		return biggest;
@@ -95,7 +112,7 @@ public:
 		int total = 0;
 		for (int i = 0;i < m;++i)
 		{
-			if (counters[i] == 15)
+			if (getCounter(i) == 15)
 			{
 				++total;
 			}

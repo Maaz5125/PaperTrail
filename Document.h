@@ -6,7 +6,7 @@ using namespace std;
 
 struct LineNode
 {
-	long long int lineId;
+	int lineId;
 	LineNode* left;
 	LineNode* right;
 	LineNode* parent;
@@ -14,7 +14,7 @@ struct LineNode
 	int subTreeSize;
 	string text;
 	string author;
-	LineNode(long long int id = 0, const string& lineText = "", const string& lineAuthor = "") : text(lineText), author(lineAuthor)
+	LineNode(int id = 0, const string& lineText = "", const string& lineAuthor = "") : text(lineText), author(lineAuthor)
 	{
 		left = right = parent = nullptr;
 		height = 1;
@@ -147,7 +147,7 @@ public:
 		node->subTreeSize = 1 + leftSize + rightSize;
 	}
 
-	LineNode* insert(LineNode* anchor, long long int lineId, const string& text, const string& author)
+	LineNode* insert(LineNode* anchor, int lineId, const string& text, const string& author)
 	{
 		LineNode* node = new LineNode(lineId, text, author);
 		if (root == nullptr)
@@ -674,7 +674,7 @@ public:
 		bool isFirstLine = (lineNumber == 1);
 
 		LineOperation op;
-		op.lineId = static_cast<int>(node->lineId);
+		op.lineId = node->lineId;
 		op.oldText = node->text;
 		op.oldAuthor = node->author;
 		op.type = "delete";
