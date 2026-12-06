@@ -144,6 +144,7 @@
   <ItemGroup>
     <ClInclude Include="5.7.h" />
     <ClInclude Include="Commit(5,5).h" />
+    <ClInclude Include="FivePointFive.h" />
     <ClInclude Include="fivePointEIGHT.h" />
     <ClInclude Include="fivepointELEven.h" />
     <ClInclude Include="fivePointNine.h" />

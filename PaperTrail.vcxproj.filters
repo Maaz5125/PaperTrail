@@ -38,6 +38,9 @@
     <ClInclude Include="Commit(5,5).h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="FivePointFive.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="fivepointsixMERGE.h">
       <Filter>Header Files</Filter>
     </ClInclude>

@@ -17,7 +17,6 @@ struct Commit
 	int depth;                // root = 0, else 1 + larger parent depth
 	int refCount;             // child commits + document heads pointing here
 	CircularQueue<LineOperation> ops;   // oldest first, read with get(i), never popped
-	// TODO (5.7): Bloom filter of this commit
 
 	// Sets the fields. depth and refCount start at 0, ops starts empty.
 	Commit(int commitId, Commit* first, Commit* second, int commitTick);

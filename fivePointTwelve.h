@@ -26,7 +26,7 @@ extern int no_commands;
 bool execute(const string& line, istream& in);
 void releaseAll();
 
-//---- alloc tracker ----
+//allocations tracker
 
 unsigned long long allocsMade = 0;
 unsigned long long allocsFreed = 0;
@@ -106,7 +106,7 @@ bool printAllocReport(){
     return true;
 }
 
-//---- wiping ----
+//wiping 
 
 //kills globals, call emptyEngineBack after
 void freeEverything(){
@@ -135,7 +135,7 @@ void resetEngine(){
     no_commands = 0;
 }
 
-//---- checker ----
+//checking
 
 bool checkOn = false;
 int checkedCount = 0;

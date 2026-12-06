@@ -429,8 +429,7 @@ inline void search(const string& input, const BPlusTree<>& tree, const DynamicAr
             node = parent;
         }
 
-        cout << fileNames[*fileIndex] << ":" << lineNumber
-             << " [" << line->author << "] " << line->text << endl;
+        cout << fileNames[*fileIndex] << ":" << lineNumber << " [" << line->author << "] " << line->text << endl;
 
         matchCount++;
         if (posting.fileId != lastFileId)
