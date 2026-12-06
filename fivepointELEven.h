@@ -77,6 +77,19 @@ public:
 		}
 		return true;
 	}
+	//for the 5.12 checker, biggest counter in the filter
+	int maxCounter() const
+	{
+		int biggest = 0;
+		for (int i = 0;i < m;++i)
+		{
+			if (counters[i] > biggest)
+			{
+				biggest = counters[i];
+			}
+		}
+		return biggest;
+	}
 	int saturated() const
 	{
 		int total = 0;
@@ -181,6 +194,19 @@ public:
 		return exact.find(token) != nullptr;
 	}
 
+	//for the 5.12 checker
+	bool inExactSet(const string& w)
+	{
+		return exact.find(w) != nullptr;
+	}
+	bool countersAboveZero(const string& w)
+	{
+		return filter.mightHave(w);//mightHave is false if any of the k counters is 0
+	}
+	int maxCounter() const
+	{
+		return filter.maxCounter();
+	}
 	int getAvoided() const 
 	{
 		return avoided;

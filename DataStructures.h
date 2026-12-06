@@ -1054,6 +1054,12 @@ public:
     }
 
     BPlusTree() = default;
+
+    //for the 5.12 checker
+    const BPlusNode<Order>* getRoot() const
+    {
+        return root;
+    }
     BPlusTree(const BPlusTree&) = delete;
     BPlusTree& operator=(const BPlusTree&) = delete;
 

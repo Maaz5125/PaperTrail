@@ -713,6 +713,17 @@ public:
 		return operations;
 	}
 
+	//for the 5.12 checker
+	LineNode* getRoot() const
+	{
+		return tree.getRoot();
+	}
+
+	int getMapCount() const
+	{
+		return hmap.getCount();
+	}
+
 	void clearOperations()
 	{
 		int size = operations.getCount();

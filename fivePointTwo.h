@@ -267,6 +267,11 @@ public:
 		}
 		return NULL;
 	}
+	//for the 5.12 fuzzer (restore numbers live on the bin's top items)
+	Node* getRecycleBin()
+	{
+		return recycleBin;
+	}
 	Node* getCurrFolder()
 	{
 		return currFolder;
