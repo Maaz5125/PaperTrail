@@ -1,6 +1,5 @@
 #pragma once
-//5.12 testing tools: allocation tracker, invariant checker, seeded fuzzer
-//everything for 5.12 lives in this file, PaperTrail.cpp only calls into it
+//5.12 stuff
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -17,7 +16,6 @@
 #include "fivepointELEven.h"
 using namespace std;
 
-//the engine itself is in PaperTrail.cpp, these lines just let us use it from here
 extern explorer files;
 extern CommitGraph graph;
 extern BPlusTree<> searchIndex;
@@ -28,16 +26,15 @@ extern int no_commands;
 bool execute(const string& line, istream& in);
 void releaseAll();
 
-// ================= ALLOCATION TRACKER =================
+//---- alloc tracker ----
 
-//every new / delete in the program goes through the functions below and bumps these
 unsigned long long allocsMade = 0;
 unsigned long long allocsFreed = 0;
 
-//malloc/free inside, NOT new/delete (that would call itself forever)
+//malloc, not new
 void* operator new(size_t size){
     if (size == 0){
-        size = 1;//new of 0 bytes still has to give a unique pointer
+        size = 1;
     }
     void* p = malloc(size);
     if (p == nullptr){
@@ -51,7 +48,6 @@ void* operator new[](size_t size){
     return ::operator new(size);
 }
 
-//nothrow versions give back nullptr instead of throwing
 void* operator new(size_t size, const nothrow_t&) noexcept{
     if (size == 0){
         size = 1;
@@ -69,7 +65,7 @@ void* operator new[](size_t size, const nothrow_t& tag) noexcept{
 
 void operator delete(void* p) noexcept{
     if (p == nullptr){
-        return;//deleting null is allowed and frees nothing
+        return;
     }
     allocsFreed++;
     free(p);
@@ -79,7 +75,7 @@ void operator delete[](void* p) noexcept{
     ::operator delete(p);
 }
 
-//sized and nothrow deletes just forward to the normal one
+//rest just forward
 void operator delete(void* p, size_t) noexcept{
     ::operator delete(p);
 }
@@ -100,7 +96,6 @@ unsigned long long liveAllocs(){
     return allocsMade - allocsFreed;
 }
 
-//"allocations: X made, Y freed, Z live" and LEAK if anything is still alive
 bool printAllocReport(){
     unsigned long long live = liveAllocs();
     cout << "allocations: " << allocsMade << " made, " << allocsFreed << " freed, " << live << " live" << endl;
@@ -111,11 +106,11 @@ bool printAllocReport(){
     return true;
 }
 
+//---- wiping ----
 
-//frees every document, commit, index node and graph vertex
-//the globals are destroyed by hand here, so emptyEngineBack() must run right after
+//kills globals, call emptyEngineBack after
 void freeEverything(){
-    releaseAll();//drops every head, so commits cascade free
+    releaseAll();
     files.~explorer();
     graph.~CommitGraph();
     searchIndex.~BPlusTree();
@@ -124,7 +119,6 @@ void freeEverything(){
     blocks.~blockList();
 }
 
-//builds fresh empty globals in the same memory (placement new, no new allocation of the object itself)
 void emptyEngineBack(){
     new (&files) explorer();
     new (&graph) CommitGraph();
@@ -134,7 +128,6 @@ void emptyEngineBack(){
     new (&blocks) blockList();
 }
 
-//fuzz starts from nothing: no files, ids back to F1 / c1 / L1, time back to 0
 void resetEngine(){
     freeEverything();
     emptyEngineBack();
@@ -142,11 +135,11 @@ void resetEngine(){
     no_commands = 0;
 }
 
-// ================= INVARIANT CHECKER =================
+//---- checker ----
 
-bool checkOn = false;     //"check on" / "check off"
-int checkedCount = 0;     //commands checked while it was on
-bool checkFailed = false; //an invariant broke, so we stop
+bool checkOn = false;
+int checkedCount = 0;
+bool checkFailed = false;
 
 bool invariantFail(const string& name, const string& detail){
     cout << "INVARIANT FAILED: " << name << ": " << detail << endl;
@@ -154,14 +147,12 @@ bool invariantFail(const string& name, const string& detail){
     return false;
 }
 
-//live docs first, then the ones sitting in the bin
 void collectAllDocs(DynamicArray<Node*>& out){
     files.liveDocs(out);
     files.binDocs(out);
 }
 
-//the saved text of a document, rebuilt by replaying its first parent chain
-//built once per check for each doc that needs it, thrown away when the check ends
+//saved text cache
 struct SavedTexts{
     DynamicArray<Node*> docs;
     DynamicArray<Document*> texts;
@@ -188,9 +179,9 @@ struct SavedTexts{
     }
 };
 
-//--- AVL ---
+//avl
 
-//returns the real height of this subtree, or -1 if something is off
+//-1 means bad
 int checkAVLNode(LineNode* node, LineNode* parent, const string& docName){
     if (node == nullptr){
         return 0;
@@ -234,7 +225,7 @@ int checkAVLNode(LineNode* node, LineNode* parent, const string& docName){
     return realH;
 }
 
-//every tree node must be the one the LineID map gives back
+//tree vs map
 bool checkLineMapNode(LineNode* node, Document* doc, const string& docName, int& count){
     if (node == nullptr){
         return true;
@@ -249,7 +240,6 @@ bool checkLineMapNode(LineNode* node, Document* doc, const string& docName, int&
     return checkLineMapNode(node->right, doc, docName, count);
 }
 
-//and the map can't have extra lines the tree doesn't
 bool checkLineMap(Document* doc, const string& docName){
     int treeNodes = 0;
     if (!checkLineMapNode(doc->getRoot(), doc, docName, treeNodes)){
@@ -279,9 +269,9 @@ bool checkAVL(){
     return true;
 }
 
-//--- DAG ---
+//dag
 
-//dfs with colours: 1 = still on the path, 2 = done. reaching a 1 again means a cycle
+//1 on path, 2 done
 bool dagHasCycle(Commit* c, HashMap<int, int>& colour){
     if (c == nullptr){
         return false;
@@ -294,11 +284,10 @@ bool dagHasCycle(Commit* c, HashMap<int, int>& colour){
     if (dagHasCycle(c->parent1, colour) || dagHasCycle(c->parent2, colour)){
         return true;
     }
-    colour.insert(c->id, 2);//insert overwrites, so this marks it done
+    colour.insert(c->id, 2);
     return false;
 }
 
-//every commit we can reach from any head, each one once
 void collectReachableCommits(Commit* c, HashMap<int, bool>& seen, DynamicArray<Commit*>& all){
     if (c == nullptr || seen.find(c->id) != nullptr){
         return;
@@ -311,7 +300,7 @@ void collectReachableCommits(Commit* c, HashMap<int, bool>& seen, DynamicArray<C
 
 bool checkDAG(){
     DynamicArray<Node*> docs;
-    collectAllDocs(docs);//bin docs still hold their head until emptybin
+    collectAllDocs(docs);
 
     HashMap<int, int> colour;
     HashMap<int, bool> seen;
@@ -328,7 +317,7 @@ bool checkDAG(){
         collectReachableCommits(n->head, seen, allCommits);
     }
 
-    //expected refCount = number of heads on it + number of children pointing at it
+    //heads + kids
     HashMap<int, int> expectedRefs;
     for (int i = 0; i < allCommits.getCount(); i++){
         expectedRefs.insert(allCommits[i]->id, 0);
@@ -340,7 +329,7 @@ bool checkDAG(){
 
     for (int i = 0; i < allCommits.getCount(); i++){
         Commit* c = allCommits[i];
-        int expectedDepth = 0;//root commit
+        int expectedDepth = 0;
         if (c->parent1 != nullptr){
             expectedDepth = c->parent1->depth + 1;
             (*expectedRefs.find(c->parent1->id))++;
@@ -366,9 +355,8 @@ bool checkDAG(){
     return true;
 }
 
-//--- B+ tree ---
+//b+ tree
 
-//smallest token under a node
 string firstTokenOf(const BPlusNode<3>* node){
     if (node->isLeaf){
         return node->entries[0]->token;
@@ -376,8 +364,7 @@ string firstTokenOf(const BPlusNode<3>* node){
     return node->firstToken;
 }
 
-//order 3: a leaf splits at 3 entries so it holds 1..2, an internal node splits above 3 children so it holds 2..3
-//root is allowed to be smaller. also collects the leaves left to right for the leaf link check
+//leaf 1-2, inner 2-3
 bool checkBPlusNode(const BPlusNode<3>* node, bool isRoot, int depth, int& leafDepth, DynamicArray<const BPlusNode<3>*>& leaves){
     if (node->isLeaf){
         if (leafDepth == -1){
@@ -412,7 +399,6 @@ bool checkBPlusNode(const BPlusNode<3>* node, bool isRoot, int depth, int& leafD
             return false;
         }
     }
-    //separator i must be the smallest key of child i + 1
     if (firstTokenOf(node->children[0]) != node->firstToken){
         return invariantFail("bplus-order", "node's first token is out of date");
     }
@@ -424,7 +410,6 @@ bool checkBPlusNode(const BPlusNode<3>* node, bool isRoot, int depth, int& leafD
     return true;
 }
 
-//walking the next pointers must visit exactly the leaves we found, in the same order, keys going up
 bool checkLeafLinks(const DynamicArray<const BPlusNode<3>*>& leaves){
     if (leaves.empty()){
         return true;
@@ -445,7 +430,6 @@ bool checkLeafLinks(const DynamicArray<const BPlusNode<3>*>& leaves){
     return true;
 }
 
-//finds a document (live or in the bin) by its file id
 Node* docById(DynamicArray<Node*>& docs, int fileId){
     for (int i = 0; i < docs.getCount(); i++){
         if (docs[i]->fileId == fileId){
@@ -455,14 +439,13 @@ Node* docById(DynamicArray<Node*>& docs, int fileId){
     return nullptr;
 }
 
-//every posting must land on a saved line that has the word, in a doc whose head filter has the word
-//bin docs count too: rm keeps their postings so restore can bring them back, emptybin removes them
+//bin docs too
 bool checkPostings(SavedTexts& saved){
     DynamicArray<Node*> docs;
     collectAllDocs(docs);
 
     DynamicArray<const BPlusEntry*> entries;
-    searchIndex.scan_prefix("", entries);//empty prefix = every entry
+    searchIndex.scan_prefix("", entries);
 
     WordBuffer words;
     for (int i = 0; i < entries.getCount(); i++){
@@ -506,9 +489,9 @@ bool checkBPlus(SavedTexts& saved){
     return checkPostings(saved);
 }
 
-//--- Bloom ---
+//bloom
 
-//every word in a doc's saved text must be in its head filter (a "no" there would be a false negative)
+//no false negatives
 bool checkBloom(SavedTexts& saved){
     DynamicArray<Node*> docs;
     collectAllDocs(docs);
@@ -529,14 +512,14 @@ bool checkBloom(SavedTexts& saved){
     return true;
 }
 
-//--- link / embed graphs ---
+//links / embeds
 
-//same links as the graph we keep, built again from nothing
+//rebuild from scratch
 void rebuildLinks(SavedTexts& saved, docGraph& fresh){
     DynamicArray<Node*> live;
     files.liveDocs(live);
     for (int i = 0; i < live.getCount(); i++){
-        fresh.addVertex(live[i]->fileId);//all vertices first so links between them resolve
+        fresh.addVertex(live[i]->fileId);
     }
     for (int i = 0; i < live.getCount(); i++){
         Document* text = saved.of(live[i]);
@@ -546,7 +529,7 @@ void rebuildLinks(SavedTexts& saved, docGraph& fresh){
     }
 }
 
-//edge lists can be in a different order, so compare them as id + count pairs
+//order doesnt matter
 bool sameEdges(docGraph& g, DynamicArray<linkEdge>& a, DynamicArray<linkEdge>& b){
     if (a.getCount() != b.getCount()){
         return false;
@@ -560,7 +543,7 @@ bool sameEdges(docGraph& g, DynamicArray<linkEdge>& a, DynamicArray<linkEdge>& b
     return true;
 }
 
-//returns "" if they match, otherwise what is different
+//"" if same
 string compareLinks(docGraph& real, docGraph& fresh){
     int slots = real.slotCount() > fresh.slotCount() ? real.slotCount() : fresh.slotCount();
     for (int f = 1; f < slots; f++){
@@ -592,7 +575,7 @@ string compareLinks(docGraph& real, docGraph& fresh){
     return "";
 }
 
-//same as above for embeds. a target that would close a cycle stays unresolved, like the real code does
+//cycle ones stay unresolved
 void rebuildEmbeds(SavedTexts& saved, EmbedGraph& fresh){
     DynamicArray<Node*> live;
     files.liveDocs(live);
@@ -641,7 +624,7 @@ string compareEmbeds(EmbedGraph& real, EmbedGraph& fresh){
     DynamicArray<Node*> live;
     files.liveDocs(live);
 
-    //the real graph should only have vertices for live docs
+    //live docs only
     int realVertices = 0;
     const DynamicArray<int>& ids = real.getVertexIds();
     for (int i = 0; i < ids.getCount(); i++){
@@ -685,7 +668,7 @@ string compareEmbeds(EmbedGraph& real, EmbedGraph& fresh){
     return "";
 }
 
-//same colour dfs as the DAG check, but over the embed edges
+//same colour trick
 bool embedHasCycle(int fileId, HashMap<int, int>& colour){
     int* state = colour.find(fileId);
     if (state != nullptr){
@@ -729,7 +712,7 @@ bool checkGraphs(SavedTexts& saved){
     return true;
 }
 
-//--- blocklist ---
+//blocklist
 
 bool checkBlocklist(){
     const DynamicArray<string>& words = blocks.getWords();
@@ -747,10 +730,10 @@ bool checkBlocklist(){
     return true;
 }
 
-//--- putting it together ---
+//all of it
 
 bool runInvariants(){
-    SavedTexts saved;//shared by the checks that need saved text, freed when this returns
+    SavedTexts saved;
     if (!checkAVL()) return false;
     if (!checkDAG()) return false;
     if (!checkBPlus(saved)) return false;
@@ -771,9 +754,7 @@ void cmdCheckOff(){
     checkOn = false;
 }
 
-//runStream calls this after every command line
-//check / fuzz / run lines don't count (run's own commands get checked one by one)
-//returns false when an invariant broke, so the program stops
+//skip check/fuzz/run
 bool afterCommand(const string& line){
     if (!checkOn){
         return true;
@@ -798,24 +779,22 @@ bool afterCommand(const string& line){
     return true;
 }
 
-// ================= SEEDED FUZZER =================
+//fuzzer
 
-//section 3.3: state = (state * 1103515245 + 12345) mod 2^31
 unsigned long long fuzzState = 0;
-int fuzzNameCounter = 1;//d1.txt, d2.txt, dir3 ... never reused in a run
+int fuzzNameCounter = 1;
 
 void fuzzSeed(unsigned long long seed){
     fuzzState = seed % 2147483648ULL;
 }
 
+//lcg from 3.3
 unsigned long long fuzzNext(){
     fuzzState = (fuzzState * 1103515245ULL + 12345ULL) % 2147483648ULL;
     return fuzzState;
 }
 
-//random number from low to high, both included
-//the low bits of this generator repeat in short loops (last bit just flips 0,1,0,1...),
-//so throw away the bottom 16 bits and use the top ones
+//low bits suck, use top
 int fuzzRange(int low, int high){
     if (high <= low){
         return low;
@@ -836,7 +815,7 @@ string randomMergeAnswer(){
     return "take";
 }
 
-//a short line of words, sometimes with a link (to a real doc or to one that doesn't exist)
+//words + maybe a link
 string randomText(DynamicArray<Node*>& localDocs){
     string words[] = {"eggs", "flour", "honey", "milk", "sugar", "butter", "maple", "syrup", "toast", "spam", "cream", "spice"};
     int len = fuzzRange(1, 5);
@@ -852,7 +831,7 @@ string randomText(DynamicArray<Node*>& localDocs){
         out += " [[" + localDocs[fuzzRange(0, localDocs.getCount() - 1)]->name + "]]";
     }
     else if (roll == 1){
-        out += " [[d" + to_string(fuzzRange(1, 60)) + ".txt]]";//may or may not exist yet
+        out += " [[d" + to_string(fuzzRange(1, 60)) + ".txt]]";
     }
     return out;
 }
@@ -865,7 +844,7 @@ string newFolderName(){
     return "dir" + to_string(fuzzNameCounter++);
 }
 
-//half the time a line near the top, so two branches often touch the same line and merges get conflicts
+//top lines more, for conflicts
 int pickLine(int lines){
     if (fuzzRange(0, 1) == 0){
         return fuzzRange(1, lines < 3 ? lines : 3);
@@ -881,20 +860,13 @@ bool hasStagedOps(Node* d){
     return d->doc->getOperations().getCount() > 0;
 }
 
-//looks at the engine right now, lists the commands that make sense, and picks one
-//each kind goes in the bag "weight" times, so adds and saves come up a lot more than mkdir
-enum FuzzKind { F_ADD, F_INSERT, F_EDIT, F_DELETE, F_EMBED, F_SAVE, F_DISCARD, F_NEW, F_FORK, F_MERGE,
-                F_OPEN, F_MKDIR, F_CD_IN, F_CD_UP, F_STAR, F_RM, F_RESTORE, F_EMPTYBIN, F_BIN, F_BLOCK, F_SEARCH };
-
-void addChoice(DynamicArray<int>& bag, int kind, int weight){
+void addChoice(DynamicArray<string>& bag, const string& kind, int weight){
     for (int i = 0; i < weight; i++){
         bag.push(kind);
     }
 }
 
-//finds a pair of docs in this folder that can really merge: both without staged changes, some shared
-//history, and the incoming one has at least one commit the target doesn't (otherwise "already up to date")
-//checking every pair would be slow with 50 docs, so it just tries 10 random pairs
+//10 random tries, diverged wins
 bool pickMergePair(DynamicArray<Node*>& localDocs, Node*& inc, Node*& target){
     DynamicArray<Node*> clean;
     for (int i = 0; i < localDocs.getCount(); i++){
@@ -905,7 +877,6 @@ bool pickMergePair(DynamicArray<Node*>& localDocs, Node*& inc, Node*& target){
     if (clean.getCount() < 2){
         return false;
     }
-    //a pair where BOTH sides moved on since they split is the best, that's where conflicts come from
     bool found = false;
     for (int tries = 0; tries < 10; tries++){
         Node* a = pickOne(clean);
@@ -936,7 +907,7 @@ string makeRandomCommand(){
 
     DynamicArray<Node*> localDocs;
     DynamicArray<Node*> localFolders;
-    DynamicArray<Node*> cleanDocs;//no staged changes, safe to fork or rm
+    DynamicArray<Node*> cleanDocs;
     for (int i = 0; i < curr->children.getCount(); i++){
         Node* child = curr->children[i];
         if (child->isFolder){
@@ -959,126 +930,125 @@ string makeRandomCommand(){
     Node* mergeTarget = nullptr;
     bool canMerge = pickMergePair(localDocs, mergeInc, mergeTarget);
 
-    DynamicArray<int> bag;
+    DynamicArray<string> bag;
     if (openDoc != nullptr && lines < 5000){
-        addChoice(bag, F_ADD, 14);
-        addChoice(bag, F_INSERT, 6);
-        addChoice(bag, F_EMBED, 2);
+        addChoice(bag, "add", 14);
+        addChoice(bag, "insert", 6);
+        addChoice(bag, "embed", 2);
     }
     if (openDoc != nullptr && lines > 0){
-        addChoice(bag, F_EDIT, 7);
-        addChoice(bag, F_DELETE, 4);
+        addChoice(bag, "edit", 7);
+        addChoice(bag, "delete", 4);
     }
     if (openDoc != nullptr && hasStagedOps(openDoc)){
-        addChoice(bag, F_SAVE, 10);
-        addChoice(bag, F_DISCARD, 1);
+        addChoice(bag, "save", 10);
+        addChoice(bag, "discard", 1);
     }
     if (roomForDoc){
-        addChoice(bag, F_NEW, 5);
+        addChoice(bag, "new", 5);
         if (!cleanDocs.empty() || (openDoc != nullptr && !hasStagedOps(openDoc))){
-            addChoice(bag, F_FORK, 4);
+            addChoice(bag, "fork", 4);
         }
     }
     else if (!cleanDocs.empty()){
-        addChoice(bag, F_RM, 6);//at the 50 doc limit, make room
+        addChoice(bag, "rm", 6);
     }
     if (canMerge){
-        addChoice(bag, F_MERGE, 8);
+        addChoice(bag, "merge", 8);
     }
     if (!localDocs.empty()){
-        addChoice(bag, F_OPEN, 5);
-        addChoice(bag, F_STAR, 2);
+        addChoice(bag, "open", 5);
+        addChoice(bag, "star", 2);
     }
     if (!cleanDocs.empty()){
-        addChoice(bag, F_RM, 2);
+        addChoice(bag, "rm", 2);
     }
-    addChoice(bag, F_MKDIR, 1);
+    addChoice(bag, "mkdir", 1);
     if (!localFolders.empty()){
-        addChoice(bag, F_CD_IN, 1);
+        addChoice(bag, "cd in", 1);
     }
     if (curr != root){
-        addChoice(bag, F_CD_UP, 2);
+        addChoice(bag, "cd up", 2);
     }
     if (!bin->children.empty()){
-        addChoice(bag, F_RESTORE, 2);
-        addChoice(bag, F_EMPTYBIN, roomForDoc ? 1 : 4);
+        addChoice(bag, "restore", 2);
+        addChoice(bag, "emptybin", roomForDoc ? 1 : 4);
     }
-    addChoice(bag, F_BIN, 1);
-    addChoice(bag, F_BLOCK, 2);
-    addChoice(bag, F_SEARCH, 2);
+    addChoice(bag, "bin", 1);
+    addChoice(bag, "block", 2);
+    addChoice(bag, "search", 2);
 
-    int kind = bag[fuzzRange(0, bag.getCount() - 1)];
+    string kind = bag[fuzzRange(0, bag.getCount() - 1)];
     string who = "as " + randomAuthor() + " ";
 
-    if (kind == F_ADD){
+    if (kind == "add"){
         return who + "add \"" + randomText(localDocs) + "\"";
     }
-    if (kind == F_INSERT){
+    if (kind == "insert"){
         return who + "insert " + to_string(fuzzRange(1, lines + 1)) + " \"" + randomText(localDocs) + "\"";
     }
-    if (kind == F_EDIT){
+    if (kind == "edit"){
         return who + "edit " + to_string(pickLine(lines)) + " \"" + randomText(localDocs) + "\"";
     }
-    if (kind == F_DELETE){
+    if (kind == "delete"){
         return who + "delete " + to_string(pickLine(lines));
     }
-    if (kind == F_EMBED){
+    if (kind == "embed"){
         if (!localDocs.empty() && fuzzRange(0, 2) != 0){
             return who + "embed " + pickOne(localDocs)->name;
         }
-        return who + "embed d" + to_string(fuzzRange(1, 60)) + ".txt";//may not exist yet
+        return who + "embed d" + to_string(fuzzRange(1, 60)) + ".txt";
     }
-    if (kind == F_SAVE){
+    if (kind == "save"){
         return "save";
     }
-    if (kind == F_DISCARD){
+    if (kind == "discard"){
         return "discard";
     }
-    if (kind == F_NEW){
+    if (kind == "new"){
         return "new " + newDocName();
     }
-    if (kind == F_FORK){
-        //forking the open doc most of the time, so the open doc gets merge partners
+    if (kind == "fork"){
         if (openDoc != nullptr && !hasStagedOps(openDoc) && (cleanDocs.empty() || fuzzRange(0, 1) == 0)){
             return "fork " + openDoc->name + " " + newDocName();
         }
         return "fork " + pickOne(cleanDocs)->name + " " + newDocName();
     }
-    if (kind == F_MERGE){
+    if (kind == "merge"){
         return "merge " + mergeInc->name + " into " + mergeTarget->name;
     }
-    if (kind == F_OPEN){
+    if (kind == "open"){
         return "open " + pickOne(localDocs)->name;
     }
-    if (kind == F_STAR){
+    if (kind == "star"){
         Node* target = pickOne(localDocs);
         if (target->star){
             return "unstar " + target->name;
         }
         return "star " + target->name;
     }
-    if (kind == F_RM){
+    if (kind == "rm"){
         return "rm " + pickOne(cleanDocs)->name;
     }
-    if (kind == F_MKDIR){
+    if (kind == "mkdir"){
         return "mkdir " + newFolderName();
     }
-    if (kind == F_CD_IN){
+    if (kind == "cd in"){
         return "cd " + pickOne(localFolders)->name;
     }
-    if (kind == F_CD_UP){
+    if (kind == "cd up"){
         return "cd ..";
     }
-    if (kind == F_RESTORE){
+    if (kind == "restore"){
         return "restore " + to_string(pickOne(bin->children)->binNumber);
     }
-    if (kind == F_EMPTYBIN){
+    if (kind == "emptybin"){
         return "emptybin";
     }
-    if (kind == F_BIN){
+    if (kind == "bin"){
         return "bin";
     }
-    if (kind == F_BLOCK){
+    if (kind == "block"){
         string blockWords[] = {"spam", "honey", "junk", "toast"};
         string w = blockWords[fuzzRange(0, 3)];
         if (blocks.inExactSet(w)){
@@ -1090,7 +1060,7 @@ string makeRandomCommand(){
     return "search " + queries[fuzzRange(0, 3)];
 }
 
-//a streambuf that throws away everything, so fuzz commands don't flood the screen
+//eats output
 class quietBuffer : public streambuf{
 protected:
     int overflow(int c) override{
@@ -1098,8 +1068,6 @@ protected:
     }
 };
 
-//"fuzz <seed> <count>"
-//the order is set to 3 for the whole program (BPlusTree<> defaults to 3), so fuzz needs nothing extra for that
 void cmdFuzz(unsigned long long seed, int count){
     resetEngine();
     fuzzSeed(seed);
@@ -1120,12 +1088,11 @@ void cmdFuzz(unsigned long long seed, int count){
     for (int i = 0; i < count; i++){
         string cmd = makeRandomCommand();
 
-        //written before it runs, so if it breaks something the file ends with it
+        //write first
         out << cmd << "\n";
         out.flush();
 
-        //merge reads keep/take answers. every answer is 5 chars with its newline,
-        //so after the merge, (how far it read) / 5 = how many it used
+        //5 chars per answer
         string answers = "";
         bool isMerge = cmd.compare(0, 6, "merge ") == 0;
         if (isMerge){
@@ -1136,14 +1103,14 @@ void cmdFuzz(unsigned long long seed, int count){
         istringstream in(answers);
 
         cout.rdbuf(&quiet);
-        no_commands++;//same as runStream, every command line is one tick
+        no_commands++;
         execute(cmd, in);
         cout.rdbuf(screen);
 
         if (isMerge){
             long long used = (long long)in.tellg();
             if (used < 0){
-                used = (long long)answers.size();//it read to the end
+                used = (long long)answers.size();
             }
             out << answers.substr(0, (size_t)(used / 5) * 5);
             out.flush();
@@ -1152,7 +1119,7 @@ void cmdFuzz(unsigned long long seed, int count){
         checkedCount++;
         if (!runInvariants()){
             checkOn = false;
-            return;//the failure line is already printed, the file ends with the bad command
+            return;
         }
     }
 
@@ -1161,9 +1128,8 @@ void cmdFuzz(unsigned long long seed, int count){
     cmdCheckOff();
 }
 
-// ================= HOOKS FOR PaperTrail.cpp =================
+//---- hooks ----
 
-//reads a whole positive number, false if it isn't one
 bool readCount(const string& word, long long& value){
     if (word == "" || word.size() > 12){
         return false;
@@ -1178,7 +1144,7 @@ bool readCount(const string& word, long long& value){
     return true;
 }
 
-//execute() sends "check ..." and "fuzz ..." here, w[0] is the command word
+//check / fuzz
 void testingCommand(DynamicArray<string>& w){
     int args = w.getCount() - 1;
     if (w[0] == "check"){
